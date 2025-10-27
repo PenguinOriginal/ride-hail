@@ -1,0 +1,79 @@
+version: '3.8'
+
+services:
+  # 1. PostgreSQL с расширением PostGIS
+  postgres:
+    image: postgis/postgis:14-3.3
+    container_name: ridehail_postgres
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "${DB_PORT}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  # 2. RabbitMQ с Management UI
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    container_name: ridehail_rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      - "${RABBITMQ_PORT}:5672"
+      - "15672:15672"
+    restart: unless-stopped
+
+  # 3. Driver & Location Service (Порт 3001)
+  driver-service:
+    container_name: ridehail_driver_service
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${SERVICE_PORT_DRIVER}:3001" # REST API
+      - "${WS_PORT_DRIVER}:8080"      # WebSockets (для водителей)
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - rabbitmq
+    restart: on-failure
+
+  # 4. Ride Service (Пассажирский - Порт 3000)
+  # Пока что это заглушка, но порт зарезервирован
+  ride-service:
+    container_name: ridehail_ride_service
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${SERVICE_PORT_RIDE}:3000" # Пассажирские взаимодействия
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - rabbitmq
+    restart: on-failure
+
+  # 5. Admin Service (Мониторинг - Порт 3004)
+  # Пока что это заглушка, но порт зарезервирован
+  admin-service:
+    container_name: ridehail_admin_service
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${SERVICE_PORT_ADMIN}:3004" # Мониторинг и администрирование
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - rabbitmq
+    restart: on-failure
+
+volumes:
+  postgres-data:
