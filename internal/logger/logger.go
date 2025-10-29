@@ -81,6 +81,6 @@ func (l *Logger) Error(message string, err error, fields ...Field) {
 	l.logJSON("Error", message, allFiedls...)
 }
 
-func (l *Logger) WitchAction(action string) *Logger {
+func (l *Logger) WithAction(action string) *Logger {
 	return NewLogger(l.action, action, strings.ToUpper(l.service))
 }

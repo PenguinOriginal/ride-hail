@@ -95,3 +95,4 @@ func (c *Config) RabbitMQURL() string {
 	return fmt.Sprintf("amqp://%s:%s@%s:%d/",
 		c.RBUser, c.RBPassword, c.RBHost, c.RBPort)
 }
+	
