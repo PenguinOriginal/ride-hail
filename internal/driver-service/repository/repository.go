@@ -92,14 +92,14 @@ func (r *DriverRepository) UpdateDriverStatus(ctx context.Context, driverID stri
 		return err
 	}
 
-	if result.RowsAffected()==0{
-		return fmt.Errorf("driver not found or status already set for ID: %s", driverID)	
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("driver not found or status already set for ID: %s", driverID)
 	}
 	r.log.Debug("Driver status Updated", logger.F("driver_status", status), logger.F("driver_id", driverID))
 	return nil
 }
 
-func(r *DriverRepository)UpdateCurrentCoordinat(ctx context.Context, driverID string, coordinat *models.Coordinate) error{
+func (r *DriverRepository) UpdateCurrentCoordinat(ctx context.Context, driverID string, coordinat *models.Coordinate) error {
 	query := `INSERT INTO coordinates (entity_id, entity_type, address ,latitude, longitude,is_current )
 	VALUES ($1, $2, $3, $4, $5, $6)
 	ON CONFLICT (entity_id , entity_type)
@@ -108,8 +108,28 @@ func(r *DriverRepository)UpdateCurrentCoordinat(ctx context.Context, driverID st
 		latitude  = EXCLUDED.latitude,
 		longitude = EXCLUDED.longitude,
 		updated_at = NOW()
-	RETURNING id, updated_ta 
+	RETURNING id, updated_at 
 	`
 
-	err := r.db.Pool.QueryRow(ctx, query, coordinat.EntityID, coordinat.)
+	err := r.db.Pool.QueryRow(ctx, query, coordinat.EntityID, "driver", coordinat.Address, coordinat.Latitude, coordinat.Longitude, true).Scan(&coordinat.ID, &coordinat.UpdatedAt)
+	if err != nil {
+		r.log.Error("Failed to perform UPSERT for current coordinate", err, logger.F("entity_id", coordinat.EntityID))
+		return err
+	}
+	return nil
+}
+
+func (r *DriverRepository) InsertLocationHistory(ctx context.Context, history *models.LocationHistory) error {
+	query := `
+			INSERT INTO location_history(driver_id, latitude, longitude, recorded_at, accuracy_meters, speed_kmh, heading_degrees, ride_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id
+		`
+
+	err := r.db.Pool.QueryRow(ctx, query, history.DriverID, history.Latitude, history.Longitude, history.RecordedAt,
+		history.AccuracyMeters, history.SpeedKMH, history.HeadingDegrees, history.RideID).Scan(&history.ID)
+	if err != nil {
+		r.log.Error("Failed to insert location histor", err, logger.F("driver_id", history.DriverID))
+		return err
+	}
+	return nil
 }
