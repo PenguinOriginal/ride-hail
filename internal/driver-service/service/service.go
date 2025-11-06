@@ -1,0 +1,226 @@
+package driver
+
+import (
+	"context"
+	"fmt"
+	driverRepo "ride-hail/internal/driver-service/repository"
+	utils "ride-hail/internal/driver-service/utils"
+	"ride-hail/internal/logger"
+	"ride-hail/internal/models"
+	"ride-hail/internal/rabbitmq"
+	"strings"
+	"time"
+)
+
+type DriverServiceInterface interface {
+	RegisterDriver(ctx context.Context, user *models.User, driver *models.Driver) error
+	UpdateDriverStatus(ctx context.Context, driverID string, status models.DriverStatus) error
+	UpdateDriverLocation(ctx context.Context, driverID string, lat, lng float64, accuracy float64) error
+	StartDriverSession(ctx context.Context, driverID string) (*models.DriverSession, error)
+	EndDriverSession(ctx context.Context, sessionID, driverID string) (*models.DriverSession, error)
+}
+
+type DriverService struct {
+	log         *logger.Logger
+	repo        driverRepo.DriverRepositoryInterface
+	mq          *rabbitmq.RabbitMQService
+	rateLimiter *LocationRateLimiter
+}
+
+func NewDriverService(mq *rabbitmq.RabbitMQService, repo driverRepo.DriverRepositoryInterface, log *logger.Logger, limiter *LocationRateLimiter) *DriverService {
+	return &DriverService{
+		log:         log.WithAction("driver_service"),
+		repo:        repo,
+		mq:          mq,
+		rateLimiter: limiter,
+	}
+}
+
+func (s *DriverService) RegisterDriver(ctx context.Context, user *models.User, driver *models.Driver) error {
+	s.log.Info("Attempting to register new driver", logger.F("email", user.Email))
+
+	if err := utils.ValidateEmail(user.Email); err != nil {
+		return fmt.Errorf("invalid email: %w", err)
+	}
+
+	if err := utils.ValidateLicenseNumber(driver.LicenseNumber); err != nil {
+		return fmt.Errorf("invalid license number: %w", err)
+	}
+
+	if err := utils.ValidateVehicleType(driver.VehicleType); err != nil {
+		return fmt.Errorf("invalid vehicle type: %w", err)
+	}
+
+	user.Role = models.UserRoleDriver
+	user.Status = models.UserStatusActive
+	driver.Status = models.DriverStatusOffline
+	driver.IsVerified = false
+	driver.Rating = 5.0
+
+	if err := s.repo.RegisterUserAndDriver(ctx, user, driver); err != nil {
+		s.log.Error("Failed register user and driver in DB ", err)
+		return err
+	}
+
+	eventData := []byte(fmt.Sprintf(`{"driver_id": "%s", "email": "%s", "vehicle_type":"%s"}`, driver.ID, user.Email, driver.VehicleType))
+
+	if err := s.mq.Publish("driver_topic", "driver_registered", eventData); err != nil {
+		s.log.Error("failed to publish driver registered event", err)
+		return fmt.Errorf("driver registered in DB but failed to notify services: %w", err)
+
+	}
+	s.log.Info("Driver successfully registered and event published", logger.F("driver_id", driver.ID))
+	return nil
+}
+
+func (s *DriverService) UpdateDriverStatus(ctx context.Context, driverID string, status models.DriverStatus) error {
+	s.log.Info("Setting driver status", logger.F("driver_id", driverID), logger.F("new_status", status))
+
+	if err := utils.ValidateDriverID(driverID); err != nil {
+		return fmt.Errorf("invalid driver ID: %w", err)
+	}
+
+	if err := utils.ValidateDriverStatus(status); err != nil {
+		return fmt.Errorf("invalid status: %w", err)
+	}
+
+	currentDriver, err := s.repo.GetDriverByID(ctx, driverID)
+	if err != nil {
+		s.log.Error("Failed to get driver for status check ", err)
+		return fmt.Errorf("driver %s not found: %w", driverID, err)
+	}
+	if !currentDriver.IsVerified && (status == models.DriverStatusAvailable || status == models.DriverStatusBusy || status == models.DriverStatusEnRoute) {
+		return fmt.Errorf("driver %s must be verified to change status to %s", driverID, status)
+	}
+
+	switch currentDriver.Status {
+	case models.DriverStatusOffline:
+		if status != models.DriverStatusAvailable && status != models.DriverStatusOffline {
+			return fmt.Errorf("driver can only go AVAILABLE or stay OFFLINE from OFFLINE status")
+		}
+	case models.DriverStatusBusy:
+		if status != models.DriverStatusAvailable && status != models.DriverStatusOffline && status != models.DriverStatusEnRoute {
+			return fmt.Errorf("driver cannot change to %s from BUSY status", status)
+		}
+	}
+
+	if err := s.repo.UpdateDriverStatus(ctx, driverID, status); err != nil {
+		s.log.Error("Failed to update status or status", err)
+		return err
+	}
+
+	publishStatus := []byte(fmt.Sprintf(`{"driver_id":"%s", "old_status":"%s", "new_status":"%s"}`, driverID, currentDriver.Status, status))
+	routingKey := "driver.status_change." + string(status)
+	if err := s.mq.Publish("driver_topic", routingKey, publishStatus); err != nil {
+		s.log.Error("Failed to publish status change event", err)
+
+	}
+
+	return nil
+}
+
+func (s *DriverService) UpdateDriverLocation(ctx context.Context, driverID string, lat, lng float64, accuracy float64) error {
+	s.log.Debug("Updating driver location", logger.F("driver_id", driverID), logger.F("lat", lat))
+
+	if err := utils.ValidateDriverID(driverID); err != nil {
+		return fmt.Errorf("invalid driver ID: %w", err)
+	}
+
+	if err := utils.ValidateCoordinates(lat, lng); err != nil {
+		return fmt.Errorf("invalid coordinates: %w", err)
+	}
+
+	if err := utils.ValidateAccuracy(accuracy); err != nil {
+		return fmt.Errorf("invalid accuracy: %w", err)
+	}
+
+	currentDriver, err := s.repo.GetDriverByID(ctx, driverID)
+	if err != nil {
+		return fmt.Errorf("driver %s not found: %w", driverID, err)
+	}
+
+	if currentDriver.Status == models.DriverStatusOffline {
+		return fmt.Errorf("cannot update location for offline driver %s", driverID)
+	}
+
+	if !s.rateLimiter.CanUpdate(driverID) {
+		return fmt.Errorf("location update rate limit exceeded for driver %s (max 1 per 3 seconds)", driverID)
+	}
+
+	coord := &models.Coordinate{
+		EntityID:   driverID,
+		EntityType: "driver",
+		Latitude:   lat,
+		Longitude:  lng,
+		IsCurrent:  true,
+	}
+
+	if err := s.repo.UpdateCurrentCoordinat(ctx, driverID, coord); err != nil {
+		s.log.Error("Failed to update current coordinate", err)
+		return err
+	}
+
+	s.rateLimiter.UpdateTime(driverID)
+
+	history := &models.LocationHistory{
+		DriverID:       driverID,
+		Latitude:       lat,
+		Longitude:      lng,
+		RecordedAt:     time.Now(),
+		AccuracyMeters: accuracy,
+	}
+	if err := s.repo.InsertLocationHistory(ctx, driverID, history); err != nil {
+		s.log.Error("Failed to insert location history", err)
+	}
+
+	eventData := []byte(fmt.Sprintf(`{"driver_id": "%s", "lat": %f, "lon": %f}`, driverID, lat, lng))
+	if err := s.mq.Publish("location_fanout", "", eventData); err != nil {
+		s.log.Error("Failed to publish location update event", err)
+
+	}
+	return nil
+}
+
+func (s *DriverService) StartDriverSession(ctx context.Context, driverID string) (*models.DriverSession, error) {
+
+	if err := utils.ValidateDriverID(driverID); err != nil {
+		return nil, fmt.Errorf("invalid driver ID: %w", err)
+	}
+
+	session, err := s.repo.StartDriverSession(ctx, driverID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.UpdateDriverStatus(ctx, driverID, models.DriverStatusAvailable); err != nil {
+		s.log.Error("Failed to automatically set status to AVAILABLE after session start", err)
+	}
+	return session, nil
+}
+func (s *DriverService) EndDriverSession(ctx context.Context, sessionID, driverID string) (*models.DriverSession, error) {
+
+	if err := utils.ValidateDriverID(driverID); err != nil {
+		return nil, fmt.Errorf("invalid driver ID: %w", err)
+	}
+
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, fmt.Errorf("session ID cannot be empty")
+	}
+
+	session, err := s.repo.EndDriverSession(ctx, sessionID, driverID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.UpdateDriverStatus(ctx, driverID, models.DriverStatusOffline); err != nil {
+		s.log.Error("Failed to automatically set status to OFFLINE after session end", err)
+	}
+
+	eventData := []byte(fmt.Sprintf(`{"driver_id": "%s", "session_id": "%s", "rides": %d}`, driverID, session.ID, session.TotalRides))
+	if err := s.mq.Publish("analytics_topic", "driver.session.ended", eventData); err != nil {
+		s.log.Error("Failed to publish session ended event", err)
+
+	}
+
+	return session, nil
+}

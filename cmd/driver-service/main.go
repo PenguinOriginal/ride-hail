@@ -7,6 +7,10 @@ import (
 	"os"
 	"ride-hail/internal/config"
 	"ride-hail/internal/database"
+	driverAPI "ride-hail/internal/driver-service/api"
+	driverRepo "ride-hail/internal/driver-service/repository"
+	driverRouter "ride-hail/internal/driver-service/router"
+	driverService "ride-hail/internal/driver-service/service"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/rabbitmq"
 	"ride-hail/internal/shutdown"
@@ -41,36 +45,34 @@ func main() {
 	defer rabbit.Close()
 	coordinator.AddService("RabbitMQ", rabbit)
 
-	//Бизнес логика
+	// Initialize Driver Service Business Logic
+
+	repo := driverRepo.NewDriverRepository(db, log)
+	rateLimiter := driverService.NewLocationRateLimiter()
+	service := driverService.NewDriverService(rabbit, repo, log, rateLimiter)
+	api := driverAPI.NewDriverApi(service, log)
+	router := driverRouter.NewRouter(api, log)
+
+	// Setup HTTP server with proper routing
+	mux := router.SetupRoutes()
+
+	// Apply middleware
+	handler := router.LoggingMiddleware(mux)
+	handler = router.CORSMiddleware(handler)
 
 	httpServer := &http.Server{
-		Addr: fmt.Sprintf(":%s", cfg.ServicePortDriver),
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/health" {
-				// Проверка здоровья БД (критичный компонент)
-				if db.HealthCheck(r.Context()) == nil {
-					w.WriteHeader(http.StatusOK)
-					fmt.Fprintf(w, `{"status": "ok"}`)
-					return
-				}
-				w.WriteHeader(http.StatusServiceUnavailable)
-				fmt.Fprintf(w, `{"status": "degraded", "detail": "DB not available"}`)
-				return
-			}
-			w.WriteHeader(http.StatusNotFound)
-		}),
+		Addr:         fmt.Sprintf(":%s", cfg.ServicePortDriver),
+		Handler:      handler,
 		ReadTimeout:  5 * time.Second,
 		WriteTimeout: 10 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
+
 	go func() {
 		log.Info("HTTP Server starting", logger.F("port", cfg.ServicePortDriver))
-
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Error("Could not listen on port. Fatal error.", err, logger.F("port", cfg.ServicePortDriver))
-
 		}
-
 	}()
 
 	coordinator.WithAndShutdown()
