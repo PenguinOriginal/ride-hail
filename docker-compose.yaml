@@ -46,6 +46,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: driver-service
     ports:
       - "${SERVICE_PORT_DRIVER:-3001}:3001"
       - "${WS_PORT_DRIVER:-8080}:8080"
@@ -80,6 +82,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: ride-service.ride
     ports:
       - "${SERVICE_PORT_RIDE:-3000}:3000"
     environment:
@@ -112,6 +116,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        SERVICE_NAME: admin-service.admin
     ports:
       - "${SERVICE_PORT_ADMIN:-3004}:3004"
     environment:

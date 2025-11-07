@@ -237,6 +237,17 @@ type LocationData struct {
 	Notes     string  `json:"notes,omitempty"`
 }
 
+type RideRequest struct {
+	PassengerID          string  `json:"passenger_id"`
+	PickupLatitude       float64 `json:"pickup_latitude"`
+	PickupLongitude      float64 `json:"pickup_longitude"`
+	PickupAddress        string  `json:"pickup_address"`
+	DestinationLatitude  float64 `json:"destination_latitude"`
+	DestinationLongitude float64 `json:"destination_longitude"`
+	DestinationAddress   string  `json:"destination_address"`
+	RideType             string  `json:"ride_type"`
+}
+
 type RideResponse struct {
 	Type            string       `json:"type"`
 	OfferID         string       `json:"offer_id"`

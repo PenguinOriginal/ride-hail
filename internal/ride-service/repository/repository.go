@@ -1,0 +1,167 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+
+	"ride-hail/internal/models"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type RideRepository struct {
+	db *pgxpool.Pool
+}
+
+func NewRideRepository(db *pgxpool.Pool) *RideRepository {
+	return &RideRepository{
+		db: db,
+	}
+}
+
+func (r *RideRepository) CreateRide(ride *models.Ride) error {
+	ctx := context.Background()
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Insert pickup coordinates
+
+	// Get pickup coordinates
+	var pickup models.Coordinate
+	err = tx.QueryRow(ctx, `
+		SELECT latitude, longitude, address
+		FROM coordinates
+		WHERE id = $1`,
+		ride.PickupCoordinateID,
+	).Scan(&pickup.Latitude, &pickup.Longitude, &pickup.Address)
+	if err != nil {
+		return fmt.Errorf("failed to get pickup coordinates: %w", err)
+	}
+
+	// Get destination coordinates
+	var dest models.Coordinate
+	err = tx.QueryRow(ctx, `
+		SELECT latitude, longitude, address
+		FROM coordinates
+		WHERE id = $1`,
+		ride.DestinationCoordinateID,
+	).Scan(&dest.Latitude, &dest.Longitude, &dest.Address)
+	if err != nil {
+		return fmt.Errorf("failed to get destination coordinates: %w", err)
+	}
+
+	if err != nil {
+		return fmt.Errorf("failed to insert destination coordinates: %w", err)
+	}
+
+	// Insert ride
+	_, err = tx.Exec(ctx, `
+		INSERT INTO rides (
+			id, ride_number, passenger_id, vehicle_type, status,
+			requested_at, estimated_fare, pickup_coordinate_id, destination_coordinate_id
+		) VALUES (
+			$1, $2, $3, $4, $5, $6, $7, $8, $9
+		)`,
+		ride.ID, ride.RideNumber, ride.PassengerID, ride.VehicleType, ride.Status,
+		ride.RequestedAt, ride.EstimatedFare, ride.PickupCoordinateID, ride.DestinationCoordinateID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to insert ride: %w", err)
+	}
+
+	// Insert ride event
+	_, err = tx.Exec(ctx, `
+		INSERT INTO ride_events (ride_id, event_type, event_data)
+		VALUES ($1, $2, $3)`,
+		ride.ID, models.RideEventTypeRequested, map[string]interface{}{
+			"passenger_id":   ride.PassengerID,
+			"pickup_coord":   pickup,
+			"estimated_fare": ride.EstimatedFare,
+			"requested_at":   ride.RequestedAt,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("failed to insert ride event: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (r *RideRepository) UpdateRide(ride *models.Ride) error {
+	ctx := context.Background()
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	_, err = tx.Exec(ctx, `
+		UPDATE rides SET
+			status = $1,
+			driver_id = $2,
+			matched_at = $3,
+			started_at = $4,
+			completed_at = $5,
+			cancelled_at = $6,
+			cancellation_reason = $7,
+			final_fare = $8,
+			updated_at = NOW()
+		WHERE id = $9`,
+		ride.Status, ride.DriverID, ride.MatchedAt, ride.StartedAt,
+		ride.CompletedAt, ride.CancelledAt, ride.CancellationReason,
+		ride.FinalFare, ride.ID,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update ride: %w", err)
+	}
+
+	// Insert ride event
+	_, err = tx.Exec(ctx, `
+		INSERT INTO ride_events (ride_id, event_type, event_data)
+		VALUES ($1, $2, $3)`,
+		ride.ID, "STATUS_CHANGED", map[string]interface{}{
+			"new_status": ride.Status,
+			"timestamp":  ride.UpdatedAt,
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("failed to insert ride event: %w", err)
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (r *RideRepository) GetRide(rideID string) (*models.Ride, error) {
+	ctx := context.Background()
+
+	ride := &models.Ride{}
+	err := r.db.QueryRow(ctx, `
+		SELECT 
+			r.id, r.ride_number, r.passenger_id, r.driver_id,
+			r.vehicle_type, r.status, r.requested_at, r.matched_at,
+			r.started_at, r.completed_at, r.cancelled_at,
+			r.cancellation_reason, r.estimated_fare, r.final_fare,
+			r.pickup_coordinate_id, r.destination_coordinate_id,
+			r.created_at, r.updated_at
+		FROM rides r
+		WHERE r.id = $1`,
+		rideID,
+	).Scan(
+		&ride.ID, &ride.RideNumber, &ride.PassengerID, &ride.DriverID,
+		&ride.VehicleType, &ride.Status, &ride.RequestedAt, &ride.MatchedAt,
+		&ride.StartedAt, &ride.CompletedAt, &ride.CancelledAt,
+		&ride.CancellationReason, &ride.EstimatedFare, &ride.FinalFare,
+		&ride.PickupCoordinateID, &ride.DestinationCoordinateID,
+		&ride.CreatedAt, &ride.UpdatedAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get ride: %w", err)
+	}
+
+	return ride, nil
+}

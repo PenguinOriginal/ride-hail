@@ -1,5 +1,4 @@
 # Этап 1: Сборка
-# Используем официальный образ Go
 FROM golang:1.24-alpine AS builder
 
 WORKDIR /app
@@ -12,13 +11,9 @@ RUN go mod download
 COPY . .
 
 # Собираем бинарный файл для driver-service
-# CGO_ENABLED=0 создает статически скомпилированный бинарник
 RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o /driver-service ./cmd/driver-service
 
-# ---
-
 # Этап 2: Финальный образ
-# Используем минимальный образ Alpine
 FROM alpine:latest
 WORKDIR /root/
 
