@@ -243,3 +243,32 @@ go get github.com/gorilla/websocket
 Выберите с какой фазы начать и создавайте файлы по одному. Рекомендую начать с **Фазы 1** (Repository), так как она является фундаментом для всех остальных компонентов.
 
 **Важно**: Каждый файл должен компилироваться без ошибок перед переходом к следующему этапу.
+
+
+## 1. ОЧИСТКА КОДА (Удаление лишнего функционала)
+
+### 1.1 API Layer (api/api.go)
+- [ ] Удалить `RegisterDriverHandler` - регистрация не нужна
+- [ ] Удалить `LoginHandler` - авторизация не нужна  
+- [ ] Удалить структуры `RegisterRequest`, `LoginRequest`, `LoginResponse`
+- [ ] Удалить неиспользуемые импорты после очистки
+- [ ] Оставить только: `GetDriverHandler`, `UpdateLocationHandler`, `UpdateStatusHandler`
+
+### 1.2 Router (router/router.go)
+- [ ] Удалить маршруты `/register` и `/login`
+- [ ] Упростить middleware - оставить только базовую JWT проверку
+- [ ] Убрать verification middleware
+- [ ] Оставить маршруты: `GET /driver`, `PUT /location`, `PUT /status`
+
+### 1.3 Service Layer (service/service.go)
+- [ ] Удалить `RegisterDriver` метод
+- [ ] Удалить `LoginDriver` метод  
+- [ ] Удалить `VerifyDriverToken` метод
+- [ ] Удалить связанные структуры и интерфейсы
+- [ ] Оставить: `GetDriverByID`, `UpdateLocation`, `UpdateStatus`
+
+### 1.4 Repository Layer (repository/repository.go)
+- [ ] Удалить `CreateDriver` метод (регистрация)
+- [ ] Удалить `GetDriverByEmail` метод (для логина)
+- [ ] Удалить `UpdateDriverVerification` метод
+- [ ] Оставить: `GetDriverByID`, `UpdateDriverLocation`, `UpdateDriverStatus`

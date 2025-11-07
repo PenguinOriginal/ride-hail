@@ -10,19 +10,21 @@ import (
 
 // Router handles HTTP routing for driver service
 type Router struct {
-	api           *api.DriverApi
-	wsHandler     *ws.WSHandler
-	jwtMiddleware *auth.JWTMiddleware
-	log           *logger.Logger
+	api                    *api.DriverApi
+	wsHandler              *ws.WSHandler
+	jwtMiddleware          *auth.JWTMiddleware
+	verificationMiddleware *auth.VerificationMiddleware
+	log                    *logger.Logger
 }
 
 // NewRouter creates a new HTTP router with driver API handlers
-func NewRouter(driverApi *api.DriverApi, wsHandler *ws.WSHandler, jwtMiddleware *auth.JWTMiddleware, log *logger.Logger) *Router {
+func NewRouter(driverApi *api.DriverApi, wsHandler *ws.WSHandler, jwtMiddleware *auth.JWTMiddleware, verificationMiddleware *auth.VerificationMiddleware, log *logger.Logger) *Router {
 	return &Router{
-		api:           driverApi,
-		wsHandler:     wsHandler,
-		jwtMiddleware: jwtMiddleware,
-		log:           log,
+		api:                    driverApi,
+		wsHandler:              wsHandler,
+		jwtMiddleware:          jwtMiddleware,
+		verificationMiddleware: verificationMiddleware,
+		log:                    log,
 	}
 }
 
@@ -35,21 +37,21 @@ func (r *Router) SetupRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /drivers/login", r.api.LoginHandler)
 	mux.HandleFunc("GET /health", r.healthCheckHandler)
 
-	// Protected routes (JWT authentication required)
+	// Protected routes (JWT authentication required + auto-verification)
 	// WebSocket connection (authentication happens after connection)
 	mux.HandleFunc("GET /ws/drivers", r.wsHandler.HandleDriverConnection)
 
-	// Driver status management (requires JWT)
-	mux.Handle("POST /drivers/{driver_id}/online", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.GoOnlineHandler)))
-	mux.Handle("POST /drivers/{driver_id}/offline", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.GoOfflineHandler)))
-	mux.Handle("POST /drivers/{driver_id}/status", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.UpdateStatusHandler)))
+	// Driver status management (requires JWT + auto-verification)
+	mux.Handle("POST /drivers/{driver_id}/online", r.protectedWithVerification(r.api.GoOnlineHandler))
+	mux.Handle("POST /drivers/{driver_id}/offline", r.protectedWithVerification(r.api.GoOfflineHandler))
+	mux.Handle("POST /drivers/{driver_id}/status", r.protectedWithVerification(r.api.UpdateStatusHandler))
 
-	// Location tracking (requires JWT)
-	mux.Handle("POST /drivers/{driver_id}/location", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.UpdateLocationHandler)))
+	// Location tracking (requires JWT + auto-verification)
+	mux.Handle("POST /drivers/{driver_id}/location", r.protectedWithVerification(r.api.UpdateLocationHandler))
 
-	// Ride management (requires JWT)
-	mux.Handle("POST /drivers/{driver_id}/start", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.StartRideHandler)))
-	mux.Handle("POST /drivers/{driver_id}/complete", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.CompleteRideHandler)))
+	// Ride management (requires JWT + auto-verification)
+	mux.Handle("POST /drivers/{driver_id}/start", r.protectedWithVerification(r.api.StartRideHandler))
+	mux.Handle("POST /drivers/{driver_id}/complete", r.protectedWithVerification(r.api.CompleteRideHandler))
 
 	return mux
 }
@@ -87,4 +89,14 @@ func (r *Router) CORSMiddleware(next http.Handler) http.Handler {
 
 		next.ServeHTTP(w, req)
 	})
+}
+
+// protectedWithVerification applies JWT authentication and auto-verification middleware
+func (r *Router) protectedWithVerification(handler http.HandlerFunc) http.Handler {
+	// Цепочка: JWT Auth -> Auto Verification -> Handler
+	return r.jwtMiddleware.RequireDriverAuth(
+		r.verificationMiddleware.AutoVerifyDriver(
+			http.HandlerFunc(handler),
+		),
+	)
 }

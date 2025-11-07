@@ -21,6 +21,8 @@ type DriverServiceInterface interface {
 	EndDriverSession(ctx context.Context, sessionID, driverID string) (*models.DriverSession, error)
 	AuthenticateDriver(ctx context.Context, email, password string) (*models.User, *models.Driver, error)
 	GenerateDriverToken(userID, driverID, email string) (string, int64, error)
+	VerifyDriver(ctx context.Context, driverID string) error
+	IsDriverVerified(ctx context.Context, driverID string) (bool, error)
 }
 
 type DriverService struct {
@@ -273,4 +275,43 @@ func (s *DriverService) GenerateDriverToken(userID, driverID, email string) (str
 
 	s.log.Info("JWT token generated successfully", logger.F("user_id", userID), logger.F("driver_id", driverID))
 	return token, int64(duration.Seconds()), nil
+}
+
+// VerifyDriver устанавливает водителя как верифицированного
+func (s *DriverService) VerifyDriver(ctx context.Context, driverID string) error {
+	s.log.Info("Verifying driver", logger.F("driver_id", driverID))
+
+	if err := utils.ValidateDriverID(driverID); err != nil {
+		return fmt.Errorf("invalid driver ID: %w", err)
+	}
+
+	err := s.repo.VerifyDriver(ctx, driverID)
+	if err != nil {
+		s.log.Error("Failed to verify driver", err, logger.F("driver_id", driverID))
+		return fmt.Errorf("failed to verify driver: %w", err)
+	}
+
+	// Публикуем событие о верификации
+	eventData := []byte(fmt.Sprintf(`{"driver_id": "%s", "verified_at": "%s"}`, driverID, time.Now().Format(time.RFC3339)))
+	if err := s.mq.Publish("driver_topic", "driver.verified", eventData); err != nil {
+		s.log.Error("Failed to publish driver verification event", err)
+	}
+
+	s.log.Info("Driver verified successfully", logger.F("driver_id", driverID))
+	return nil
+}
+
+// IsDriverVerified проверяет, верифицирован ли водитель
+func (s *DriverService) IsDriverVerified(ctx context.Context, driverID string) (bool, error) {
+	if err := utils.ValidateDriverID(driverID); err != nil {
+		return false, fmt.Errorf("invalid driver ID: %w", err)
+	}
+
+	driver, err := s.repo.GetDriverByID(ctx, driverID)
+	if err != nil {
+		s.log.Error("Failed to get driver for verification check", err, logger.F("driver_id", driverID))
+		return false, fmt.Errorf("driver not found: %w", err)
+	}
+
+	return driver.IsVerified, nil
 }

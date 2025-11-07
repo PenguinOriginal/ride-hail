@@ -18,6 +18,7 @@ type DriverRepositoryInterface interface {
 	EndDriverSession(ctx context.Context, sessionID, driverID string) (*models.DriverSession, error)
 	GetDriverByID(ctx context.Context, driverID string) (*models.Driver, error)
 	GetUserAndDriverByEmail(ctx context.Context, email string) (*models.User, *models.Driver, error)
+	VerifyDriver(ctx context.Context, driverID string) error
 }
 
 type DriverRepository struct {
@@ -280,4 +281,24 @@ func (r *DriverRepository) GetUserAndDriverByEmail(ctx context.Context, email st
 
 	log.Info("Successfully retrieved user and driver", logger.F("user_id", user.ID), logger.F("driver_id", driver.ID))
 	return &user, &driver, nil
+}
+
+// VerifyDriver устанавливает водителя как верифицированного
+func (r *DriverRepository) VerifyDriver(ctx context.Context, driverID string) error {
+	log := r.log.WithAction("VerifyDriver")
+
+	query := `UPDATE drivers SET is_verified = true, updated_at = NOW() WHERE id = $1`
+
+	result, err := r.db.Pool.Exec(ctx, query, driverID)
+	if err != nil {
+		log.Error("Failed to verify driver", err, logger.F("driver_id", driverID))
+		return err
+	}
+
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("driver not found: %s", driverID)
+	}
+
+	log.Info("Driver verified successfully", logger.F("driver_id", driverID))
+	return nil
 }

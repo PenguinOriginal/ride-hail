@@ -23,7 +23,7 @@ import (
 func main() {
 	cfg, err := config.LoadEnv()
 	if err != nil {
-		fmt.Println("FATAL:Error to load config %v\n", err)
+		fmt.Println("FATAL:Error to load config")
 		os.Exit(1)
 	}
 
@@ -74,8 +74,9 @@ func main() {
 
 	wsHandler := driverWS.NewWSHandler(hub, log, jwtService)
 	jwtMiddleware := auth.NewJWTMiddleware(jwtService, log)
+	verificationMiddleware := auth.NewVerificationMiddleware(jwtService, service, log)
 	api := driverAPI.NewDriverApi(service, log)
-	router := driverRouter.NewRouter(api, wsHandler, jwtMiddleware, log)
+	router := driverRouter.NewRouter(api, wsHandler, jwtMiddleware, verificationMiddleware, log)
 
 	// Setup RabbitMQ consumers
 	rideConsumer := driverMessaging.NewRideRequestConsumer(rabbit, service, log)
