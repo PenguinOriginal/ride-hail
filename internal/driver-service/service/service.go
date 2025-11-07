@@ -150,12 +150,13 @@ func (s *DriverService) UpdateDriverLocation(ctx context.Context, driverID strin
 	coord := &models.Coordinate{
 		EntityID:   driverID,
 		EntityType: "driver",
+		Address:    "Unknown",
 		Latitude:   lat,
 		Longitude:  lng,
 		IsCurrent:  true,
 	}
 
-	if err := s.repo.UpdateCurrentCoordinat(ctx, driverID, coord); err != nil {
+	if err := s.repo.UpdateCurrentCoordinate(ctx, driverID, coord); err != nil {
 		s.log.Error("Failed to update current coordinate", err)
 		return err
 	}
@@ -194,6 +195,7 @@ func (s *DriverService) StartDriverSession(ctx context.Context, driverID string)
 
 	if err := s.UpdateDriverStatus(ctx, driverID, models.DriverStatusAvailable); err != nil {
 		s.log.Error("Failed to automatically set status to AVAILABLE after session start", err)
+		return nil, fmt.Errorf("failed to set driver status to AVAILABLE: %w", err)
 	}
 	return session, nil
 }

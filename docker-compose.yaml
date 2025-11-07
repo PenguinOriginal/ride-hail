@@ -1,31 +1,44 @@
-version: '3.8'
-
 services:
   # 1. PostgreSQL с расширением PostGIS
   postgres:
     image: postgis/postgis:14-3.3
     container_name: ridehail_postgres
     environment:
-      POSTGRES_DB: ${DB_NAME}
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:-ridehail_db}
+      POSTGRES_USER: ${DB_USER:-ridehail_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-ridehail_pass}
     ports:
-      - "${DB_PORT}:5432"
+      - "${DB_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ridehail_user -d ridehail_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
+    networks:
+      - ridehail-network
 
   # 2. RabbitMQ с Management UI
   rabbitmq:
     image: rabbitmq:3.12-management
     container_name: ridehail_rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
     ports:
-      - "${RABBITMQ_PORT}:5672"
+      - "${RABBITMQ_PORT:-5672}:5672"
       - "15672:15672"
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
     restart: unless-stopped
+    networks:
+      - ridehail-network
 
   # 3. Driver & Location Service (Порт 3001)
   driver-service:
@@ -34,46 +47,100 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${SERVICE_PORT_DRIVER}:3001" # REST API
-      - "${WS_PORT_DRIVER}:8080"      # WebSockets (для водителей)
-    env_file:
-      - .env
+      - "${SERVICE_PORT_DRIVER:-3001}:3001"
+      - "${WS_PORT_DRIVER:-8080}:8080"
+    environment:
+      - SERVICE_NAME=driver-service
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SERVICE_PORT_DRIVER=3001
+      - WS_PORT_DRIVER=8080
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=${DB_USER:-ridehail_user}
+      - DB_PASSWORD=${DB_PASSWORD:-ridehail_pass}
+      - DB_NAME=${DB_NAME:-ridehail_db}
+      - DB_POOL_MAX=10
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=${RABBITMQ_USER:-guest}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD:-guest}
+      - JWT_SECRET=${JWT_SECRET:-your-secret-key-change-in-production}
     depends_on:
-      - postgres
-      - rabbitmq
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     restart: on-failure
+    networks:
+      - ridehail-network
 
   # 4. Ride Service (Пассажирский - Порт 3000)
-  # Пока что это заглушка, но порт зарезервирован
   ride-service:
     container_name: ridehail_ride_service
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${SERVICE_PORT_RIDE}:3000" # Пассажирские взаимодействия
-    env_file:
-      - .env
+      - "${SERVICE_PORT_RIDE:-3000}:3000"
+    environment:
+      - SERVICE_NAME=ride-service
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SERVICE_PORT_RIDE=3000
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=${DB_USER:-ridehail_user}
+      - DB_PASSWORD=${DB_PASSWORD:-ridehail_pass}
+      - DB_NAME=${DB_NAME:-ridehail_db}
+      - DB_POOL_MAX=10
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=${RABBITMQ_USER:-guest}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD:-guest}
+      - JWT_SECRET=${JWT_SECRET:-your-secret-key-change-in-production}
     depends_on:
-      - postgres
-      - rabbitmq
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     restart: on-failure
+    networks:
+      - ridehail-network
 
   # 5. Admin Service (Мониторинг - Порт 3004)
-  # Пока что это заглушка, но порт зарезервирован
   admin-service:
     container_name: ridehail_admin_service
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${SERVICE_PORT_ADMIN}:3004" # Мониторинг и администрирование
-    env_file:
-      - .env
+      - "${SERVICE_PORT_ADMIN:-3004}:3004"
+    environment:
+      - SERVICE_NAME=admin-service
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - SERVICE_PORT_ADMIN=3004
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=${DB_USER:-ridehail_user}
+      - DB_PASSWORD=${DB_PASSWORD:-ridehail_pass}
+      - DB_NAME=${DB_NAME:-ridehail_db}
+      - DB_POOL_MAX=10
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_PORT=5672
+      - RABBITMQ_USER=${RABBITMQ_USER:-guest}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD:-guest}
+      - JWT_SECRET=${JWT_SECRET:-your-secret-key-change-in-production}
     depends_on:
-      - postgres
-      - rabbitmq
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     restart: on-failure
+    networks:
+      - ridehail-network
 
 volumes:
   postgres-data:
+
+networks:
+  ridehail-network:
+    driver: bridge

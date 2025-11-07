@@ -98,12 +98,12 @@ type Driver struct {
 }
 
 type DriverSession struct {
-	ID            string    `json:"id" db:"id"`
-	DriverID      string    `json:"driver_id" db:"driver_id"`
-	StartedAt     time.Time `json:"started_at" db:"started_at"`
-	EndedAt       time.Time `json:"ended_at" db:"ended_at"`
-	TotalRides    int       `json:"total_rides" db:"total_rides"`
-	TotalEarnings float64   `json:"total_earnings" db:"total_earnings"`
+	ID            string     `json:"id" db:"id"`
+	DriverID      string     `json:"driver_id" db:"driver_id"`
+	StartedAt     time.Time  `json:"started_at" db:"started_at"`
+	EndedAt       *time.Time `json:"ended_at,omitempty" db:"ended_at"`
+	TotalRides    int        `json:"total_rides" db:"total_rides"`
+	TotalEarnings float64    `json:"total_earnings" db:"total_earnings"`
 }
 
 type Coordinate struct {

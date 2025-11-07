@@ -1,11 +1,10 @@
 -- 001_initial_schema.sql
+-- ИСПРАВЛЕННАЯ ВЕРСИЯ с поддержкой PostGIS
 
 BEGIN;
 
 -- 1. Активируем расширение PostGIS
 CREATE EXTENSION IF NOT EXISTS postgis;
-
-
 
 -- Роли пользователей
 CREATE TABLE "roles" ("value" TEXT NOT NULL PRIMARY KEY);
@@ -39,7 +38,7 @@ INSERT INTO "ride_event_type" ("value") VALUES ('RIDE_REQUESTED'), ('DRIVER_MATC
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), -- Исправлено с update_at
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     email VARCHAR(100) UNIQUE NOT NULL,
     role TEXT REFERENCES "roles" (value) NOT NULL,
     status TEXT REFERENCES "user_status" (value) NOT NULL DEFAULT 'ACTIVE',
@@ -56,49 +55,52 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- 2.3. Таблица координат
+-- 2.3. Таблица координат (ИСПРАВЛЕНО: добавлено поле geom)
 CREATE TABLE coordinates (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), -- Исправлено с update_at
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     entity_id UUID NOT NULL,
-    entity_type VARCHAR(50) NOT NULL CHECK (entity_type IN ('driver' , 'passenger')),
-    address TEXT NOT NULL,
+    entity_type VARCHAR(50) NOT NULL CHECK (entity_type IN ('driver', 'passenger')),
+    address TEXT NOT NULL DEFAULT 'Unknown',
     latitude DECIMAL(10, 8) NOT NULL CHECK (latitude BETWEEN -90 AND 90),
     longitude DECIMAL(11, 8) NOT NULL CHECK (longitude BETWEEN -180 AND 180),
     fare_amount DECIMAL(10, 2) CHECK (fare_amount >= 0),
     distance_km DECIMAL(8, 2) CHECK (distance_km >= 0),
     duration_minutes INTEGER CHECK (duration_minutes >= 0),
     is_current BOOLEAN DEFAULT TRUE,
-    geom GEOMETRY(Point, 4326) -- SRID 4326 (WGS 84)
-); -- Добавлена закрывающая скобка
+    geom GEOMETRY(Point, 4326)
+);
 
 -- Триггер для автоматического заполнения поля geom
 CREATE TRIGGER trigger_update_coordinates_geom
-BEFORE INSERT OR UPDATE OF latitude, longitude ON coordinates -- Удалена лишняя запятая
+BEFORE INSERT OR UPDATE OF latitude, longitude ON coordinates
 FOR EACH ROW 
-EXECUTE FUNCTION update_coordinates_geom();
+EXECUTE FUNCTION update_coordinates_geom(); 
 
--- Индексы для табицы координат
+-- Индексы для таблицы координат
 CREATE INDEX idx_coordinates_entity ON coordinates (entity_id, entity_type);
-CREATE INDEX idx_coordinates_current ON coordinates (entity_id, entity_type) WHERE is_current = TRUE;
-CREATE INDEX idx_coordinates_geom ON coordinates USING GIST (geom); -- Исправлена опечатка
+CREATE UNIQUE INDEX idx_coordinates_current ON coordinates (entity_id, entity_type) WHERE is_current = TRUE;
+CREATE INDEX idx_coordinates_geom ON coordinates USING GIST (geom);
 
 -- 2.4. Основная таблица водителей
-CREATE TABLE drivers ( -- Исправлено с driver на drivers
+CREATE TABLE drivers (
     id UUID PRIMARY KEY REFERENCES users (id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     license_number VARCHAR(50) UNIQUE NOT NULL,
     vehicle_type TEXT REFERENCES "vehicle_type" (value),
-    vehicle_attrs JSONB,    
+    vehicle_attrs JSONB,    
     rating DECIMAL(3, 2) DEFAULT 5.0 CHECK (rating BETWEEN 1.0 AND 5.0),
     total_rides INTEGER DEFAULT 0 CHECK (total_rides >= 0),
     total_earnings DECIMAL(10, 2) DEFAULT 0 CHECK (total_earnings >= 0),
     status TEXT REFERENCES "driver_status" (value),
     is_verified BOOLEAN DEFAULT FALSE
-); -- Добавлена закрывающая скобка
+);
+
 CREATE INDEX idx_drivers_status ON drivers (status);
+CREATE INDEX idx_drivers_vehicle_type ON drivers (vehicle_type);
+CREATE INDEX idx_drivers_status_verified ON drivers (status, is_verified) WHERE is_verified = TRUE;
 
 -- 2.5. Сессии водителей
 CREATE TABLE driver_sessions (
@@ -109,6 +111,9 @@ CREATE TABLE driver_sessions (
     total_rides INTEGER DEFAULT 0,
     total_earnings DECIMAL(10, 2) DEFAULT 0
 );
+
+CREATE INDEX idx_driver_sessions_driver ON driver_sessions (driver_id);
+CREATE INDEX idx_driver_sessions_active ON driver_sessions (driver_id) WHERE ended_at IS NULL;
 
 --------------------------------------------------------------------------------
 -- 3. RIDE TABLES (зависят от users, drivers, coordinates)
@@ -137,7 +142,10 @@ CREATE TABLE rides (
     pickup_coordinate_id UUID REFERENCES coordinates (id),
     destination_coordinate_id UUID REFERENCES coordinates (id)
 );
+
 CREATE INDEX idx_rides_status ON rides (status);
+CREATE INDEX idx_rides_passenger ON rides (passenger_id);
+CREATE INDEX idx_rides_driver ON rides (driver_id);
 
 -- 3.2. Журнал событий поездок
 CREATE TABLE ride_events (
@@ -147,6 +155,8 @@ CREATE TABLE ride_events (
     event_type TEXT REFERENCES "ride_event_type" (value),
     event_data JSONB NOT NULL
 );
+
+CREATE INDEX idx_ride_events_ride ON ride_events (ride_id);
 
 --------------------------------------------------------------------------------
 -- 4. LOCATION HISTORY (зависит от drivers, coordinates, rides)
@@ -165,5 +175,8 @@ CREATE TABLE location_history (
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     ride_id UUID REFERENCES rides (id)
 );
+
+CREATE INDEX idx_location_history_driver ON location_history (driver_id, recorded_at);
+CREATE INDEX idx_location_history_ride ON location_history (ride_id);
 
 COMMIT;

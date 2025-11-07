@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	service "ride-hail/internal/driver-service/service"
+	utils "ride-hail/internal/driver-service/utils"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
 	"strings"
@@ -51,6 +52,25 @@ func (h *DriverApi) RegisterDriverHandler(w http.ResponseWriter, r *http.Request
 	var req RegisterRequest
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.errorResponse(w, r, err, http.StatusBadRequest)
+		return
+	}
+	if err := utils.ValidateEmail(req.Email); err != nil {
+		h.errorResponse(w, r, err, http.StatusBadRequest)
+		return
+	}
+
+	if err := utils.ValidateLicenseNumber(req.LicenseNumber); err != nil {
+		h.errorResponse(w, r, err, http.StatusBadRequest)
+		return
+	}
+
+	if err := utils.ValidateVehicleType(req.VehicleType); err != nil {
+		h.errorResponse(w, r, err, http.StatusBadRequest)
+		return
+	}
+
+	if err := utils.ValidateVehicleAttributes(req.VehicleAttrs); err != nil {
 		h.errorResponse(w, r, err, http.StatusBadRequest)
 		return
 	}
@@ -206,11 +226,16 @@ func (h *DriverApi) GoOfflineHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var durationHours float64
+	if session.EndedAt != nil {
+		durationHours = session.EndedAt.Sub(session.StartedAt).Hours()
+	}
+
 	h.respond(w, r, map[string]interface{}{
 		"status":     "OFFLINE",
 		"session_id": session.ID,
 		"session_summary": map[string]interface{}{
-			"duration_hours":  session.EndedAt.Sub(session.StartedAt).Hours(),
+			"duration_hours":  durationHours,
 			"rides_completed": session.TotalRides,
 			"earnings":        session.TotalEarnings,
 		},

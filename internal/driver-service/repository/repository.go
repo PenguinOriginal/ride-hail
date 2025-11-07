@@ -11,7 +11,7 @@ import (
 type DriverRepositoryInterface interface {
 	RegisterUserAndDriver(ctx context.Context, user *models.User, driver *models.Driver) error
 	UpdateDriverStatus(ctx context.Context, driverID string, status models.DriverStatus) error
-	UpdateCurrentCoordinat(ctx context.Context, driverID string, coordinat *models.Coordinate) error
+	UpdateCurrentCoordinate(ctx context.Context, driverID string, coordinat *models.Coordinate) error
 	InsertLocationHistory(ctx context.Context, driverID string, history *models.LocationHistory) error
 	FindNearbyDrivers(ctx context.Context, lat, lng float64, vehicleType models.VehicleType, radiusKM float64) ([]*models.NearbyDriver, error)
 	StartDriverSession(ctx context.Context, driverID string) (*models.DriverSession, error)
@@ -103,7 +103,7 @@ func (r *DriverRepository) UpdateDriverStatus(ctx context.Context, driverID stri
 	return nil
 }
 
-func (r *DriverRepository) UpdateCurrentCoordinat(ctx context.Context, driverID string, coordinat *models.Coordinate) error {
+func (r *DriverRepository) UpdateCurrentCoordinate(ctx context.Context, driverID string, coordinat *models.Coordinate) error {
 	query := `INSERT INTO coordinates (entity_id, entity_type, address, latitude, longitude, is_current)
 	VALUES ($1, $2, $3, $4, $5, $6)
 	ON CONFLICT (entity_id, entity_type) WHERE is_current = true
@@ -141,25 +141,25 @@ func (r *DriverRepository) InsertLocationHistory(ctx context.Context, driverID s
 func (r *DriverRepository) FindNearbyDrivers(ctx context.Context, lat, lng float64, vehicleType models.VehicleType, radiusKM float64) ([]*models.NearbyDriver, error) {
 	query := `
 		SELECT d.id, d.license_number, d.vehicle_type, c.latitude, c.longitude, 
-		       d.status, d.is_verified, d.rating,
-		       ST_Distance(
-		         ST_MakePoint(c.longitude, c.latitude)::geography,
-		         ST_MakePoint($2, $3)::geography
-		       ) / 1000 as distance_km
-		FROM drivers d
-		JOIN coordinates c ON c.entity_id = d.id 
-		  AND c.entity_type = 'driver' 
-		  AND c.is_current = true
-		WHERE d.status = $4
-		  AND d.vehicle_type = $1
-		  AND d.is_verified = true
-		  AND ST_DWithin(
-		        ST_MakePoint(c.longitude, c.latitude)::geography,
-		        ST_MakePoint($2, $3)::geography,
-		        $5 * 1000
-		      )
-		ORDER BY distance_km, d.rating DESC
-		LIMIT 10;
+       d.status, d.is_verified, d.rating,
+       ST_Distance(
+         c.geom::geography,
+         ST_MakePoint($2, $1)::geography
+       ) / 1000 as distance_km
+FROM drivers d
+INNER JOIN coordinates c ON c.entity_id = d.id 
+  AND c.entity_type = 'driver' 
+  AND c.is_current = true
+WHERE d.status = $4
+  AND d.vehicle_type = $3
+  AND d.is_verified = true
+  AND ST_DWithin(
+        c.geom::geography,
+        ST_MakePoint($2, $1)::geography,
+        $5 * 1000
+      )
+ORDER BY distance_km ASC, d.rating DESC
+LIMIT 10;
 	`
 
 	rows, err := r.db.Pool.Query(ctx, query, vehicleType, lng, lat, models.DriverStatusAvailable, radiusKM)

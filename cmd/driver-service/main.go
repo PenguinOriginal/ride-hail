@@ -49,6 +49,16 @@ func main() {
 
 	repo := driverRepo.NewDriverRepository(db, log)
 	rateLimiter := driverService.NewLocationRateLimiter()
+
+	go func() {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			rateLimiter.CleanupOldEntries()
+			log.Debug("Rate limiter cleanup completed")
+		}
+	}()
+
 	service := driverService.NewDriverService(rabbit, repo, log, rateLimiter)
 	api := driverAPI.NewDriverApi(service, log)
 	router := driverRouter.NewRouter(api, log)

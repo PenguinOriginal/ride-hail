@@ -159,14 +159,14 @@ func (r *RabbitMQService) GetChannel() *amqp091.Channel {
 }
 
 func (r *RabbitMQService) Close() {
-	if r.conn == nil {
+	if r.conn != nil {
 		if r.channel != nil {
 			err := r.channel.Close()
 			if err != nil && err != amqp091.ErrClosed {
 				r.log.Error("Error closing RabbitMQ channel", err)
 			}
 		}
-		err := r.channel.Close()
+		err := r.conn.Close()
 		if err != nil && err != amqp091.ErrClosed {
 			r.log.Error("Error closing RabbitMQ connection", err)
 		}
