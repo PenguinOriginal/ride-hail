@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"ride-hail/internal/auth"
 	"ride-hail/internal/config"
 	"ride-hail/internal/database"
 	driverAPI "ride-hail/internal/driver-service/api"
+	driverMessaging "ride-hail/internal/driver-service/messaging"
 	driverRepo "ride-hail/internal/driver-service/repository"
 	driverRouter "ride-hail/internal/driver-service/router"
 	driverService "ride-hail/internal/driver-service/service"
+	driverWS "ride-hail/internal/driver-service/websocket"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/rabbitmq"
 	"ride-hail/internal/shutdown"
@@ -50,6 +53,9 @@ func main() {
 	repo := driverRepo.NewDriverRepository(db, log)
 	rateLimiter := driverService.NewLocationRateLimiter()
 
+	// Initialize JWT service
+	jwtService := auth.NewJWTService(cfg.JWTSecret)
+
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
@@ -59,9 +65,25 @@ func main() {
 		}
 	}()
 
-	service := driverService.NewDriverService(rabbit, repo, log, rateLimiter)
+	service := driverService.NewDriverService(rabbit, repo, log, rateLimiter, jwtService)
+
+	// Initialize WebSocket Hub
+	hub := driverWS.NewHub(log)
+	go hub.Run()
+	coordinator.AddService("WebSocket Hub", hub)
+
+	wsHandler := driverWS.NewWSHandler(hub, log, jwtService)
+	jwtMiddleware := auth.NewJWTMiddleware(jwtService, log)
 	api := driverAPI.NewDriverApi(service, log)
-	router := driverRouter.NewRouter(api, log)
+	router := driverRouter.NewRouter(api, wsHandler, jwtMiddleware, log)
+
+	// Setup RabbitMQ consumers
+	rideConsumer := driverMessaging.NewRideRequestConsumer(rabbit, service, log)
+	go func() {
+		if err := rideConsumer.StartConsuming(context.Background()); err != nil {
+			log.Error("Failed to start ride request consumer", err)
+		}
+	}()
 
 	// Setup HTTP server with proper routing
 	mux := router.SetupRoutes()

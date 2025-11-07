@@ -2,21 +2,27 @@ package driver
 
 import (
 	"net/http"
+	"ride-hail/internal/auth"
 	api "ride-hail/internal/driver-service/api"
+	ws "ride-hail/internal/driver-service/websocket"
 	"ride-hail/internal/logger"
 )
 
 // Router handles HTTP routing for driver service
 type Router struct {
-	api *api.DriverApi
-	log *logger.Logger
+	api           *api.DriverApi
+	wsHandler     *ws.WSHandler
+	jwtMiddleware *auth.JWTMiddleware
+	log           *logger.Logger
 }
 
 // NewRouter creates a new HTTP router with driver API handlers
-func NewRouter(driverApi *api.DriverApi, log *logger.Logger) *Router {
+func NewRouter(driverApi *api.DriverApi, wsHandler *ws.WSHandler, jwtMiddleware *auth.JWTMiddleware, log *logger.Logger) *Router {
 	return &Router{
-		api: driverApi,
-		log: log,
+		api:           driverApi,
+		wsHandler:     wsHandler,
+		jwtMiddleware: jwtMiddleware,
+		log:           log,
 	}
 }
 
@@ -24,23 +30,26 @@ func NewRouter(driverApi *api.DriverApi, log *logger.Logger) *Router {
 func (r *Router) SetupRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	// Driver registration (not in instruction but useful)
+	// Public routes (no authentication required)
 	mux.HandleFunc("POST /drivers/register", r.api.RegisterDriverHandler)
-
-	// Driver status management
-	mux.HandleFunc("POST /drivers/{driver_id}/online", r.api.GoOnlineHandler)
-	mux.HandleFunc("POST /drivers/{driver_id}/offline", r.api.GoOfflineHandler)
-	mux.HandleFunc("POST /drivers/{driver_id}/status", r.api.UpdateStatusHandler)
-
-	// Location tracking
-	mux.HandleFunc("POST /drivers/{driver_id}/location", r.api.UpdateLocationHandler)
-
-	// Ride management
-	mux.HandleFunc("POST /drivers/{driver_id}/start", r.api.StartRideHandler)
-	mux.HandleFunc("POST /drivers/{driver_id}/complete", r.api.CompleteRideHandler)
-
-	// Health check
+	mux.HandleFunc("POST /drivers/login", r.api.LoginHandler)
 	mux.HandleFunc("GET /health", r.healthCheckHandler)
+
+	// Protected routes (JWT authentication required)
+	// WebSocket connection (authentication happens after connection)
+	mux.HandleFunc("GET /ws/drivers", r.wsHandler.HandleDriverConnection)
+
+	// Driver status management (requires JWT)
+	mux.Handle("POST /drivers/{driver_id}/online", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.GoOnlineHandler)))
+	mux.Handle("POST /drivers/{driver_id}/offline", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.GoOfflineHandler)))
+	mux.Handle("POST /drivers/{driver_id}/status", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.UpdateStatusHandler)))
+
+	// Location tracking (requires JWT)
+	mux.Handle("POST /drivers/{driver_id}/location", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.UpdateLocationHandler)))
+
+	// Ride management (requires JWT)
+	mux.Handle("POST /drivers/{driver_id}/start", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.StartRideHandler)))
+	mux.Handle("POST /drivers/{driver_id}/complete", r.jwtMiddleware.RequireDriverAuth(http.HandlerFunc(r.api.CompleteRideHandler)))
 
 	return mux
 }

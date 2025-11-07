@@ -55,6 +55,35 @@ const (
 	RideEventTypeFareAdjusted    RideEventType = "FARE_ADJUSTED"
 )
 
+// WebSocket message types
+const (
+	WSMsgTypeAuth           = "auth"
+	WSMsgTypeAuthSuccess    = "auth_success"
+	WSMsgTypeAuthError      = "auth_error"
+	WSMsgTypeConnected      = "connected"
+	WSMsgTypePing           = "ping"
+	WSMsgTypePong           = "pong"
+	WSMsgTypeRideOffer      = "ride_offer"
+	WSMsgTypeStatusUpdate   = "status_update"
+	WSMsgTypeLocationUpdate = "location_update"
+	WSMsgTypeError          = "error"
+	WSMsgTypeClose          = "close"
+)
+
+// WebSocket authentication message
+type WSAuthMessage struct {
+	Token string `json:"token"`
+}
+
+// WebSocket authentication response
+type WSAuthResponse struct {
+	Success   bool   `json:"success"`
+	Message   string `json:"message"`
+	DriverID  string `json:"driver_id,omitempty"`
+	UserID    string `json:"user_id,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
+}
+
 // Vehicle attributes structure for JSONB storage
 type VehicleAttributes struct {
 	Make  string `json:"vehicle_make"`

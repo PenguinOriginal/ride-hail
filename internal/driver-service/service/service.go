@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"fmt"
+	"ride-hail/internal/auth"
 	driverRepo "ride-hail/internal/driver-service/repository"
 	utils "ride-hail/internal/driver-service/utils"
 	"ride-hail/internal/logger"
@@ -18,6 +19,8 @@ type DriverServiceInterface interface {
 	UpdateDriverLocation(ctx context.Context, driverID string, lat, lng float64, accuracy float64) error
 	StartDriverSession(ctx context.Context, driverID string) (*models.DriverSession, error)
 	EndDriverSession(ctx context.Context, sessionID, driverID string) (*models.DriverSession, error)
+	AuthenticateDriver(ctx context.Context, email, password string) (*models.User, *models.Driver, error)
+	GenerateDriverToken(userID, driverID, email string) (string, int64, error)
 }
 
 type DriverService struct {
@@ -25,14 +28,16 @@ type DriverService struct {
 	repo        driverRepo.DriverRepositoryInterface
 	mq          *rabbitmq.RabbitMQService
 	rateLimiter *LocationRateLimiter
+	jwtService  *auth.JWTService
 }
 
-func NewDriverService(mq *rabbitmq.RabbitMQService, repo driverRepo.DriverRepositoryInterface, log *logger.Logger, limiter *LocationRateLimiter) *DriverService {
+func NewDriverService(mq *rabbitmq.RabbitMQService, repo driverRepo.DriverRepositoryInterface, log *logger.Logger, limiter *LocationRateLimiter, jwtService *auth.JWTService) *DriverService {
 	return &DriverService{
 		log:         log.WithAction("driver_service"),
 		repo:        repo,
 		mq:          mq,
 		rateLimiter: limiter,
+		jwtService:  jwtService,
 	}
 }
 
@@ -225,4 +230,47 @@ func (s *DriverService) EndDriverSession(ctx context.Context, sessionID, driverI
 	}
 
 	return session, nil
+}
+
+// AuthenticateDriver проверяет email и пароль водителя
+func (s *DriverService) AuthenticateDriver(ctx context.Context, email, password string) (*models.User, *models.Driver, error) {
+	s.log.Info("Authenticating driver", logger.F("email", email))
+
+	if err := utils.ValidateEmail(email); err != nil {
+		return nil, nil, fmt.Errorf("invalid email: %w", err)
+	}
+
+	user, driver, err := s.repo.GetUserAndDriverByEmail(ctx, email)
+	if err != nil {
+		s.log.Error("Failed to get user and driver by email", err, logger.F("email", email))
+		return nil, nil, fmt.Errorf("user not found")
+	}
+
+	// Проверяем пароль (пока что простая проверка, нужно использовать bcrypt)
+	if user.PasswordHash != password {
+		s.log.Error("Invalid password attempt", nil, logger.F("email", email))
+		return nil, nil, fmt.Errorf("invalid password")
+	}
+
+	// Проверяем что пользователь активен
+	if user.Status != models.UserStatusActive {
+		return nil, nil, fmt.Errorf("user account is not active")
+	}
+
+	s.log.Info("Driver authenticated successfully", logger.F("driver_id", driver.ID), logger.F("email", email))
+	return user, driver, nil
+}
+
+// GenerateDriverToken создает JWT токен для водителя
+func (s *DriverService) GenerateDriverToken(userID, driverID, email string) (string, int64, error) {
+	duration := 24 * time.Hour // токен действует 24 часа
+
+	token, err := s.jwtService.GenerateToken(userID, driverID, "DRIVER", email, duration)
+	if err != nil {
+		s.log.Error("Failed to generate JWT token", err, logger.F("user_id", userID))
+		return "", 0, err
+	}
+
+	s.log.Info("JWT token generated successfully", logger.F("user_id", userID), logger.F("driver_id", driverID))
+	return token, int64(duration.Seconds()), nil
 }

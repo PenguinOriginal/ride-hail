@@ -17,6 +17,7 @@ type DriverRepositoryInterface interface {
 	StartDriverSession(ctx context.Context, driverID string) (*models.DriverSession, error)
 	EndDriverSession(ctx context.Context, sessionID, driverID string) (*models.DriverSession, error)
 	GetDriverByID(ctx context.Context, driverID string) (*models.Driver, error)
+	GetUserAndDriverByEmail(ctx context.Context, email string) (*models.User, *models.Driver, error)
 }
 
 type DriverRepository struct {
@@ -247,4 +248,36 @@ func (r *DriverRepository) EndDriverSession(ctx context.Context, sessionID, driv
 
 	log.Info("Driver session ended", logger.F("session_id", session.ID), logger.F("driver_id", driverID))
 	return &session, nil
+}
+
+// GetUserAndDriverByEmail получает пользователя и водителя по email
+func (r *DriverRepository) GetUserAndDriverByEmail(ctx context.Context, email string) (*models.User, *models.Driver, error) {
+	log := r.log.WithAction("GetUserAndDriverByEmail")
+
+	query := `
+		SELECT 
+			u.id, u.created_at, u.updated_at, u.email, u.role, u.status, u.password_hash, u.attrs,
+			d.id, d.created_at, d.updated_at, d.license_number, d.vehicle_type, d.vehicle_attrs,
+			d.rating, d.total_rides, d.total_earnings, d.status, d.is_verified
+		FROM users u
+		INNER JOIN drivers d ON u.id = d.id
+		WHERE u.email = $1 AND u.role = 'DRIVER'
+	`
+
+	var user models.User
+	var driver models.Driver
+
+	err := r.db.Pool.QueryRow(ctx, query, email).Scan(
+		&user.ID, &user.CreatedAt, &user.UpdatedAt, &user.Email, &user.Role, &user.Status, &user.PasswordHash, &user.Attrs,
+		&driver.ID, &driver.CreatedAt, &driver.UpdatedAt, &driver.LicenseNumber, &driver.VehicleType, &driver.VehicleAttrs,
+		&driver.Rating, &driver.TotalRides, &driver.TotalEarnings, &driver.Status, &driver.IsVerified,
+	)
+
+	if err != nil {
+		log.Error("Failed to get user and driver by email", err, logger.F("email", email))
+		return nil, nil, err
+	}
+
+	log.Info("Successfully retrieved user and driver", logger.F("user_id", user.ID), logger.F("driver_id", driver.ID))
+	return &user, &driver, nil
 }

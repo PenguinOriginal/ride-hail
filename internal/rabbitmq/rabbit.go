@@ -174,3 +174,57 @@ func (r *RabbitMQService) Close() {
 		r.log.Info("RabbitMQ connection closed")
 	}
 }
+
+// DeclareQueue объявляет очередь
+func (r *RabbitMQService) DeclareQueue(name string, durable, autoDelete, exclusive, noWait bool, args amqp091.Table) error {
+	if !r.isConnected || r.channel == nil {
+		return amqp091.ErrClosed
+	}
+
+	_, err := r.channel.QueueDeclare(name, durable, autoDelete, exclusive, noWait, args)
+	if err != nil {
+		r.log.Error("Failed to declare queue", err, logger.F("queue", name))
+		return err
+	}
+
+	r.log.Info("Queue declared successfully", logger.F("queue", name))
+	return nil
+}
+
+// BindQueue привязывает очередь к exchange
+func (r *RabbitMQService) BindQueue(queueName, routingKey, exchange string, noWait bool, args amqp091.Table) error {
+	if !r.isConnected || r.channel == nil {
+		return amqp091.ErrClosed
+	}
+
+	err := r.channel.QueueBind(queueName, routingKey, exchange, noWait, args)
+	if err != nil {
+		r.log.Error("Failed to bind queue", err,
+			logger.F("queue", queueName),
+			logger.F("exchange", exchange),
+			logger.F("routing_key", routingKey))
+		return err
+	}
+
+	r.log.Info("Queue bound successfully",
+		logger.F("queue", queueName),
+		logger.F("exchange", exchange),
+		logger.F("routing_key", routingKey))
+	return nil
+}
+
+// ConsumeMessages начинает потребление сообщений из очереди
+func (r *RabbitMQService) ConsumeMessages(queueName, consumer string, autoAck, exclusive, noLocal, noWait bool, args amqp091.Table) (<-chan amqp091.Delivery, error) {
+	if !r.isConnected || r.channel == nil {
+		return nil, amqp091.ErrClosed
+	}
+
+	msgs, err := r.channel.Consume(queueName, consumer, autoAck, exclusive, noLocal, noWait, args)
+	if err != nil {
+		r.log.Error("Failed to start consuming", err, logger.F("queue", queueName))
+		return nil, err
+	}
+
+	r.log.Info("Started consuming messages", logger.F("queue", queueName))
+	return msgs, nil
+}
