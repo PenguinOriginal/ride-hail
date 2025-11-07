@@ -28,44 +28,12 @@ func (r *RideRepository) CreateRide(ride *models.Ride) error {
 	}
 	defer tx.Rollback(ctx)
 
-	// Insert pickup coordinates
-
-	// Get pickup coordinates
-	var pickup models.Coordinate
-	err = tx.QueryRow(ctx, `
-		SELECT latitude, longitude, address
-		FROM coordinates
-		WHERE id = $1`,
-		ride.PickupCoordinateID,
-	).Scan(&pickup.Latitude, &pickup.Longitude, &pickup.Address)
-	if err != nil {
-		return fmt.Errorf("failed to get pickup coordinates: %w", err)
-	}
-
-	// Get destination coordinates
-	var dest models.Coordinate
-	err = tx.QueryRow(ctx, `
-		SELECT latitude, longitude, address
-		FROM coordinates
-		WHERE id = $1`,
-		ride.DestinationCoordinateID,
-	).Scan(&dest.Latitude, &dest.Longitude, &dest.Address)
-	if err != nil {
-		return fmt.Errorf("failed to get destination coordinates: %w", err)
-	}
-
-	if err != nil {
-		return fmt.Errorf("failed to insert destination coordinates: %w", err)
-	}
-
-	// Insert ride
+	// Создаем поездку с новыми ID координат
 	_, err = tx.Exec(ctx, `
 		INSERT INTO rides (
 			id, ride_number, passenger_id, vehicle_type, status,
 			requested_at, estimated_fare, pickup_coordinate_id, destination_coordinate_id
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9
-		)`,
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		ride.ID, ride.RideNumber, ride.PassengerID, ride.VehicleType, ride.Status,
 		ride.RequestedAt, ride.EstimatedFare, ride.PickupCoordinateID, ride.DestinationCoordinateID,
 	)
@@ -73,13 +41,32 @@ func (r *RideRepository) CreateRide(ride *models.Ride) error {
 		return fmt.Errorf("failed to insert ride: %w", err)
 	}
 
-	// Insert ride event
+	// Получаем созданные координаты для события
+	var pickup, dest models.Coordinate
+	err = tx.QueryRow(ctx, `
+		SELECT latitude, longitude, address FROM coordinates WHERE id = $1`,
+		ride.PickupCoordinateID,
+	).Scan(&pickup.Latitude, &pickup.Longitude, &pickup.Address)
+	if err != nil {
+		return fmt.Errorf("failed to get pickup coordinates: %w", err)
+	}
+
+	err = tx.QueryRow(ctx, `
+		SELECT latitude, longitude, address FROM coordinates WHERE id = $1`,
+		ride.DestinationCoordinateID,
+	).Scan(&dest.Latitude, &dest.Longitude, &dest.Address)
+	if err != nil {
+		return fmt.Errorf("failed to get destination coordinates: %w", err)
+	}
+
+	// Создаем событие поездки
 	_, err = tx.Exec(ctx, `
 		INSERT INTO ride_events (ride_id, event_type, event_data)
 		VALUES ($1, $2, $3)`,
-		ride.ID, models.RideEventTypeRequested, map[string]interface{}{
+		ride.ID, "RIDE_REQUESTED", map[string]interface{}{
 			"passenger_id":   ride.PassengerID,
 			"pickup_coord":   pickup,
+			"dest_coord":     dest,
 			"estimated_fare": ride.EstimatedFare,
 			"requested_at":   ride.RequestedAt,
 		},
@@ -164,4 +151,23 @@ func (r *RideRepository) GetRide(rideID string) (*models.Ride, error) {
 	}
 
 	return ride, nil
+}
+
+func (r *RideRepository) CreateCoordinate(coord *models.Coordinate) error {
+	ctx := context.Background()
+
+	_, err := r.db.Exec(ctx, `
+		INSERT INTO coordinates (
+			entity_id, entity_type, latitude, longitude, address,
+			fare_amount, distance_km, duration_minutes, is_current
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		coord.EntityID, coord.EntityType,
+		coord.Latitude, coord.Longitude, coord.Address,
+		coord.FareAmount, coord.DistanceKM, coord.DurationMinutes,
+		coord.IsCurrent,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create coordinate: %w", err)
+	}
+	return nil
 }

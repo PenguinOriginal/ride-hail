@@ -12,6 +12,7 @@ type RideRepository interface {
 	CreateRide(ride *models.Ride) error
 	UpdateRide(ride *models.Ride) error
 	GetRide(rideID string) (*models.Ride, error)
+	CreateCoordinate(coord *models.Coordinate) error
 }
 
 type MessagePublisher interface {
@@ -61,6 +62,13 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 		Latitude:   req.DestinationLatitude,
 		Longitude:  req.DestinationLongitude,
 		IsCurrent:  true,
+	}
+	// Insert coordinates into database
+	if err := s.repo.CreateCoordinate(pickupCoord); err != nil {
+		return nil, fmt.Errorf("failed to create pickup coordinate: %w", err)
+	}
+	if err := s.repo.CreateCoordinate(destCoord); err != nil {
+		return nil, fmt.Errorf("failed to create destination coordinate: %w", err)
 	}
 
 	ride := &models.Ride{
