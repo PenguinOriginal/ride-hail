@@ -23,7 +23,7 @@ services:
 
   # 2. RabbitMQ с Management UI
   rabbitmq:
-    image: rabbitmq:3.12-management
+    image: rabbitmq:3.13-management
     container_name: ridehail_rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
@@ -83,7 +83,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        SERVICE_NAME: ride-service.ride
+        SERVICE_NAME: ride-service
     ports:
       - "${SERVICE_PORT_RIDE:-3000}:3000"
     environment:
@@ -117,7 +117,7 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        SERVICE_NAME: admin-service.admin
+        SERVICE_NAME: admin-service
     ports:
       - "${SERVICE_PORT_ADMIN:-3004}:3004"
     environment:

@@ -37,7 +37,7 @@ func (h *httpServerAdapter) Close() {
 func main() {
 	cfg, err := config.LoadEnv()
 	if err != nil {
-		fmt.Println("FATAL:Error to load config %v\n", err)
+		fmt.Fprintf(os.Stderr, "FATAL: Error to load config: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -75,7 +75,7 @@ func main() {
 
 	// Create HTTP server
 	server := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.ServicePortRide),
+		Addr:    fmt.Sprintf(":%s", cfg.ServicePortRide),
 		Handler: r,
 	}
 
@@ -87,7 +87,7 @@ func main() {
 
 	// Start server
 	go func() {
-		log.Info(fmt.Sprintf("Starting ride service on port %d", cfg.ServicePortRide))
+		log.Info(fmt.Sprintf("Starting ride service on port %s", cfg.ServicePortRide))
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Error("Failed to start server", err)
 		}
