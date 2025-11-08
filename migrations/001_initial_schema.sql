@@ -79,9 +79,9 @@ FOR EACH ROW
 EXECUTE FUNCTION update_coordinates_geom(); 
 
 -- Индексы для таблицы координат
-CREATE INDEX idx_coordinates_entity ON coordinates (entity_id, entity_type);
-CREATE UNIQUE INDEX idx_coordinates_current ON coordinates (entity_id, entity_type) WHERE is_current = TRUE;
-CREATE INDEX idx_coordinates_geom ON coordinates USING GIST (geom);
+-- CREATE INDEX idx_coordinates_entity ON coordinates (entity_id, entity_type);
+-- CREATE UNIQUE INDEX idx_coordinates_current ON coordinates (entity_id, entity_type) WHERE is_current = TRUE;
+-- CREATE INDEX idx_coordinates_geom ON coordinates USING GIST (geom);
 
 -- 2.4. Основная таблица водителей
 CREATE TABLE drivers (

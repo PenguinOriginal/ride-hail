@@ -158,12 +158,18 @@ func (r *RideRepository) CreateCoordinate(coord *models.Coordinate) error {
 
 	_, err := r.db.Exec(ctx, `
 		INSERT INTO coordinates (
-			entity_id, entity_type, latitude, longitude, address,
+			id, entity_id, entity_type, latitude, longitude, address,
 			fare_amount, distance_km, duration_minutes, is_current
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		coord.EntityID, coord.EntityType,
-		coord.Latitude, coord.Longitude, coord.Address,
-		coord.FareAmount, coord.DistanceKM, coord.DurationMinutes,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		coord.ID, // <-- обязательно вставляем ID
+		coord.EntityID,
+		coord.EntityType,
+		coord.Latitude,
+		coord.Longitude,
+		coord.Address,
+		coord.FareAmount,
+		coord.DistanceKM,
+		coord.DurationMinutes,
 		coord.IsCurrent,
 	)
 	if err != nil {
