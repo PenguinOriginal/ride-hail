@@ -49,7 +49,6 @@ func main() {
 	coordinator.AddService("RabbitMQ", rabbit)
 
 	// Initialize Driver Service Business Logic
-
 	repo := driverRepo.NewDriverRepository(db, log)
 	rateLimiter := driverService.NewLocationRateLimiter()
 
@@ -72,19 +71,21 @@ func main() {
 	go hub.Run()
 	coordinator.AddService("WebSocket Hub", hub)
 
-	wsHandler := driverWS.NewWSHandler(hub, log, jwtService)
-	jwtMiddleware := auth.NewJWTMiddleware(jwtService, log)
-	verificationMiddleware := auth.NewVerificationMiddleware(jwtService, service, log)
-	api := driverAPI.NewDriverApi(service, log)
-	router := driverRouter.NewRouter(api, wsHandler, jwtMiddleware, verificationMiddleware, log)
-
-	// Setup RabbitMQ consumers
-	rideConsumer := driverMessaging.NewRideRequestConsumer(rabbit, service, log)
+	// Initialize RabbitMQ consumers with Hub for WebSocket communication
+	rideConsumer := driverMessaging.NewRideRequestConsumer(rabbit, service, hub, log)
 	go func() {
 		if err := rideConsumer.StartConsuming(context.Background()); err != nil {
 			log.Error("Failed to start ride request consumer", err)
 		}
 	}()
+
+	// Initialize WebSocket handler with RideMatchingService
+	wsHandler := driverWS.NewWSHandler(hub, log, jwtService, service)
+
+	jwtMiddleware := auth.NewJWTMiddleware(jwtService, log)
+	verificationMiddleware := auth.NewVerificationMiddleware(jwtService, service, log)
+	api := driverAPI.NewDriverApi(service, log)
+	router := driverRouter.NewRouter(api, wsHandler, jwtMiddleware, verificationMiddleware, log)
 
 	// Setup HTTP server with proper routing
 	mux := router.SetupRoutes()
@@ -119,5 +120,4 @@ func main() {
 	}
 
 	log.Info(fmt.Sprintf("%s finished and exited.", cfg.ServiceName))
-
 }

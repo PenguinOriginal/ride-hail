@@ -1,4 +1,4 @@
-package driver
+package websocket
 
 import (
 	"encoding/json"
@@ -11,17 +11,29 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-type WSHandler struct {
-	hub        *Hub
-	log        *logger.Logger
-	jwtService *auth.JWTService
+// RideMatchingService интерфейс для обработки ответов водителей
+type RideMatchingService interface {
+	HandleDriverResponse(offerID string, response *models.DriverResponse) error
 }
 
-func NewWSHandler(hub *Hub, log *logger.Logger, jwtService *auth.JWTService) *WSHandler {
+type WSHandler struct {
+	hub                 *Hub
+	log                 *logger.Logger
+	jwtService          *auth.JWTService
+	rideMatchingService RideMatchingService // Для обработки ответов
+}
+
+func NewWSHandler(
+	hub *Hub,
+	log *logger.Logger,
+	jwtService *auth.JWTService,
+	rideMatchingService RideMatchingService,
+) *WSHandler {
 	return &WSHandler{
-		hub:        hub,
-		log:        log.WithAction("ws_handler"),
-		jwtService: jwtService,
+		hub:                 hub,
+		log:                 log.WithAction("ws_handler"),
+		jwtService:          jwtService,
+		rideMatchingService: rideMatchingService,
 	}
 }
 
@@ -225,6 +237,8 @@ func (h *WSHandler) sendAuthError(c *DriverConnection, errorMessage string) {
 // handleAuthenticatedMessage handles messages from authenticated drivers
 func (h *WSHandler) handleAuthenticatedMessage(c *DriverConnection, msg models.WebSocketMessage) {
 	switch msg.Type {
+	case "ride_response":
+		h.handleRideResponse(c, msg)
 	case models.WSMsgTypeLocationUpdate:
 		// Handle location updates via WebSocket
 		h.log.Debug("Received location update via WebSocket", logger.F("driver_id", c.DriverID))
@@ -237,4 +251,94 @@ func (h *WSHandler) handleAuthenticatedMessage(c *DriverConnection, msg models.W
 			logger.F("type", msg.Type),
 			logger.F("driver_id", c.DriverID))
 	}
+}
+
+// handleRideResponse обрабатывает ответ водителя на ride offer
+func (h *WSHandler) handleRideResponse(c *DriverConnection, msg models.WebSocketMessage) {
+	h.log.Info("Received ride response from driver", logger.F("driver_id", c.DriverID))
+
+	// Parse ride response from msg.Data
+	responseData, err := json.Marshal(msg.Data)
+	if err != nil {
+		h.log.Error("Failed to marshal ride response data", err)
+		h.sendError(c, "Invalid response data format")
+		return
+	}
+
+	var rideResponse models.RideResponse
+	if err := json.Unmarshal(responseData, &rideResponse); err != nil {
+		h.log.Error("Failed to unmarshal ride response", err)
+		h.sendError(c, "Invalid response format")
+		return
+	}
+
+	// Validate response
+	if rideResponse.OfferID == "" {
+		h.sendError(c, "offer_id is required")
+		return
+	}
+
+	if rideResponse.RideID == "" {
+		h.sendError(c, "ride_id is required")
+		return
+	}
+
+	// Если водитель принял, проверяем локацию
+	if rideResponse.Accepted {
+		if rideResponse.CurrentLocation.Latitude == 0 || rideResponse.CurrentLocation.Longitude == 0 {
+			h.sendError(c, "current_location is required when accepting ride")
+			return
+		}
+	}
+
+	h.log.Info("Processing ride response",
+		logger.F("driver_id", c.DriverID),
+		logger.F("offer_id", rideResponse.OfferID),
+		logger.F("ride_id", rideResponse.RideID),
+		logger.F("accepted", rideResponse.Accepted))
+
+	// Создаём внутреннюю структуру для передачи в RideMatchingService
+	driverResponse := &models.DriverResponse{
+		DriverID:  c.DriverID,
+		Accepted:  rideResponse.Accepted,
+		Location:  rideResponse.CurrentLocation,
+		Timestamp: time.Now(),
+	}
+
+	// Передаём в RideMatchingService для обработки
+	if err := h.rideMatchingService.HandleDriverResponse(rideResponse.OfferID, driverResponse); err != nil {
+		h.log.Error("Failed to handle driver response", err,
+			logger.F("offer_id", rideResponse.OfferID),
+			logger.F("driver_id", c.DriverID))
+		h.sendError(c, "Failed to process your response. Offer may have expired.")
+		return
+	}
+
+	// Отправляем подтверждение водителю
+	confirmationMsg := models.WebSocketMessage{
+		Type: "response_received",
+		Data: map[string]interface{}{
+			"offer_id": rideResponse.OfferID,
+			"ride_id":  rideResponse.RideID,
+			"message":  "Your response has been received",
+		},
+		Timestamp: time.Now(),
+	}
+	confirmationData, _ := json.Marshal(confirmationMsg)
+	c.Send <- confirmationData
+
+	h.log.Info("Driver response processed successfully",
+		logger.F("driver_id", c.DriverID),
+		logger.F("offer_id", rideResponse.OfferID))
+}
+
+// sendError отправляет сообщение об ошибке водителю
+func (h *WSHandler) sendError(c *DriverConnection, errorMessage string) {
+	errorMsg := models.WebSocketMessage{
+		Type:      models.WSMsgTypeError,
+		Error:     errorMessage,
+		Timestamp: time.Now(),
+	}
+	errorData, _ := json.Marshal(errorMsg)
+	c.Send <- errorData
 }

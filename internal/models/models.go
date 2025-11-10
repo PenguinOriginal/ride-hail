@@ -57,17 +57,19 @@ const (
 
 // WebSocket message types
 const (
-	WSMsgTypeAuth           = "auth"
-	WSMsgTypeAuthSuccess    = "auth_success"
-	WSMsgTypeAuthError      = "auth_error"
-	WSMsgTypeConnected      = "connected"
-	WSMsgTypePing           = "ping"
-	WSMsgTypePong           = "pong"
-	WSMsgTypeRideOffer      = "ride_offer"
-	WSMsgTypeStatusUpdate   = "status_update"
-	WSMsgTypeLocationUpdate = "location_update"
-	WSMsgTypeError          = "error"
-	WSMsgTypeClose          = "close"
+	WSMsgTypeAuth             = "auth"
+	WSMsgTypeAuthSuccess      = "auth_success"
+	WSMsgTypeAuthError        = "auth_error"
+	WSMsgTypeConnected        = "connected"
+	WSMsgTypePing             = "ping"
+	WSMsgTypePong             = "pong"
+	WSMsgTypeRideOffer        = "ride_offer"
+	WSMsgTypeStatusUpdate     = "status_update"
+	WSMsgTypeLocationUpdate   = "location_update"
+	WSMsgTypeError            = "error"
+	WSMsgTypeClose            = "close"
+	WSMsgTypeRideResponse     = "ride_response"
+	WSMsgTypeResponseReceived = "response_received"
 )
 
 // WebSocket authentication message
@@ -237,10 +239,28 @@ type LocationData struct {
 	Notes     string  `json:"notes,omitempty"`
 }
 
+type RideRequest struct {
+	PassengerID          string  `json:"passenger_id"`
+	PickupLatitude       float64 `json:"pickup_latitude"`
+	PickupLongitude      float64 `json:"pickup_longitude"`
+	PickupAddress        string  `json:"pickup_address"`
+	DestinationLatitude  float64 `json:"destination_latitude"`
+	DestinationLongitude float64 `json:"destination_longitude"`
+	DestinationAddress   string  `json:"destination_address"`
+	RideType             string  `json:"ride_type"`
+}
+
 type RideResponse struct {
 	Type            string       `json:"type"`
 	OfferID         string       `json:"offer_id"`
 	RideID          string       `json:"ride_id"`
 	Accepted        bool         `json:"accepted"`
 	CurrentLocation LocationData `json:"current_location,omitempty"`
+}
+
+type DriverResponse struct {
+	DriverID  string       `json:"driver_id"`
+	Accepted  bool         `json:"accepted"`
+	Location  LocationData `json:"location"`
+	Timestamp time.Time    `json:"timestamp"`
 }

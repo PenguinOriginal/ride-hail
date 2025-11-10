@@ -9,7 +9,6 @@ import (
 )
 
 type DriverRepositoryInterface interface {
-	RegisterUserAndDriver(ctx context.Context, user *models.User, driver *models.Driver) error
 	UpdateDriverStatus(ctx context.Context, driverID string, status models.DriverStatus) error
 	UpdateCurrentCoordinate(ctx context.Context, driverID string, coordinat *models.Coordinate) error
 	InsertLocationHistory(ctx context.Context, driverID string, history *models.LocationHistory) error

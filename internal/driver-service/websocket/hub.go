@@ -1,4 +1,4 @@
-package driver
+package websocket
 
 import (
 	"encoding/json"

@@ -14,7 +14,6 @@ import (
 )
 
 type DriverServiceInterface interface {
-	RegisterDriver(ctx context.Context, user *models.User, driver *models.Driver) error
 	UpdateDriverStatus(ctx context.Context, driverID string, status models.DriverStatus) error
 	UpdateDriverLocation(ctx context.Context, driverID string, lat, lng float64, accuracy float64) error
 	StartDriverSession(ctx context.Context, driverID string) (*models.DriverSession, error)
@@ -23,6 +22,7 @@ type DriverServiceInterface interface {
 	GenerateDriverToken(userID, driverID, email string) (string, int64, error)
 	VerifyDriver(ctx context.Context, driverID string) error
 	IsDriverVerified(ctx context.Context, driverID string) (bool, error)
+	FindNearbyDrivers(ctx context.Context, lat, lng float64, vehicleType models.VehicleType, radiusKM float64) ([]*models.NearbyDriver, error)
 }
 
 type DriverService struct {
@@ -41,43 +41,6 @@ func NewDriverService(mq *rabbitmq.RabbitMQService, repo driverRepo.DriverReposi
 		rateLimiter: limiter,
 		jwtService:  jwtService,
 	}
-}
-
-func (s *DriverService) RegisterDriver(ctx context.Context, user *models.User, driver *models.Driver) error {
-	s.log.Info("Attempting to register new driver", logger.F("email", user.Email))
-
-	if err := utils.ValidateEmail(user.Email); err != nil {
-		return fmt.Errorf("invalid email: %w", err)
-	}
-
-	if err := utils.ValidateLicenseNumber(driver.LicenseNumber); err != nil {
-		return fmt.Errorf("invalid license number: %w", err)
-	}
-
-	if err := utils.ValidateVehicleType(driver.VehicleType); err != nil {
-		return fmt.Errorf("invalid vehicle type: %w", err)
-	}
-
-	user.Role = models.UserRoleDriver
-	user.Status = models.UserStatusActive
-	driver.Status = models.DriverStatusOffline
-	driver.IsVerified = false
-	driver.Rating = 5.0
-
-	if err := s.repo.RegisterUserAndDriver(ctx, user, driver); err != nil {
-		s.log.Error("Failed register user and driver in DB ", err)
-		return err
-	}
-
-	eventData := []byte(fmt.Sprintf(`{"driver_id": "%s", "email": "%s", "vehicle_type":"%s"}`, driver.ID, user.Email, driver.VehicleType))
-
-	if err := s.mq.Publish("driver_topic", "driver_registered", eventData); err != nil {
-		s.log.Error("failed to publish driver registered event", err)
-		return fmt.Errorf("driver registered in DB but failed to notify services: %w", err)
-
-	}
-	s.log.Info("Driver successfully registered and event published", logger.F("driver_id", driver.ID))
-	return nil
 }
 
 func (s *DriverService) UpdateDriverStatus(ctx context.Context, driverID string, status models.DriverStatus) error {
@@ -314,4 +277,49 @@ func (s *DriverService) IsDriverVerified(ctx context.Context, driverID string) (
 	}
 
 	return driver.IsVerified, nil
+}
+
+// HandleDriverResponse processes driver response to ride offers
+func (s *DriverService) HandleDriverResponse(offerID string, response *models.DriverResponse) error {
+	s.log.Info("Processing driver response",
+		logger.F("offer_id", offerID),
+		logger.F("accepted", response.Accepted),
+		logger.F("driver_id", response.DriverID))
+
+	// TODO: Here should be the logic for handling driver response
+	// 1. Validate offer_id
+	// 2. If driver accepted - update driver and ride status
+	// 3. Send notification to ride-service via RabbitMQ
+	// 4. If driver rejected - find next driver
+
+	s.log.Info("Driver response processed successfully",
+		logger.F("offer_id", offerID),
+		logger.F("accepted", response.Accepted))
+	return nil
+}
+
+// FindNearbyDrivers finds available drivers within specified radius
+func (s *DriverService) FindNearbyDrivers(ctx context.Context, lat, lng float64, vehicleType models.VehicleType, radiusKM float64) ([]*models.NearbyDriver, error) {
+	s.log.Info("Finding nearby drivers",
+		logger.F("lat", lat),
+		logger.F("lng", lng),
+		logger.F("vehicle_type", vehicleType),
+		logger.F("radius_km", radiusKM))
+
+	if err := utils.ValidateCoordinates(lat, lng); err != nil {
+		return nil, fmt.Errorf("invalid coordinates: %w", err)
+	}
+
+	if err := utils.ValidateVehicleType(vehicleType); err != nil {
+		return nil, fmt.Errorf("invalid vehicle type: %w", err)
+	}
+
+	drivers, err := s.repo.FindNearbyDrivers(ctx, lat, lng, vehicleType, radiusKM)
+	if err != nil {
+		s.log.Error("Failed to find nearby drivers", err)
+		return nil, fmt.Errorf("failed to find nearby drivers: %w", err)
+	}
+
+	s.log.Info("Found nearby drivers", logger.F("count", len(drivers)))
+	return drivers, nil
 }

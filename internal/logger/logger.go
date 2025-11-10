@@ -36,6 +36,7 @@ func mapLevelToNumber(level string) int {
 		return 3
 	}
 }
+
 func NewLogger(service, action, minLevel string) *Logger {
 	return &Logger{
 		service:  service,
@@ -43,6 +44,7 @@ func NewLogger(service, action, minLevel string) *Logger {
 		minLevel: mapLevelToNumber(minLevel),
 	}
 }
+
 func (l *Logger) shouldLog(logLevel string) bool {
 	return mapLevelToNumber(logLevel) >= l.minLevel
 }
@@ -51,36 +53,68 @@ func (l *Logger) logJSON(level, message string, fields ...Field) {
 	if !l.shouldLog(level) {
 		return
 	}
+
+	hostname, _ := os.Hostname()
+
 	entry := map[string]interface{}{
 		"timestamp": time.Now().Format(time.RFC3339),
 		"level":     level,
 		"service":   l.service,
 		"action":    l.action,
 		"message":   message,
-		"hostname":  "localhost",
-		"request":   "",
-		"driver_id": "",
+		"hostname":  hostname,
 	}
+
 	for _, field := range fields {
 		entry[field.Key] = field.Value
 	}
-	if jsonBytes, err := json.Marshal(entry); err != nil {
-		fmt.Println(string(jsonBytes))
-	} else {
-		fmt.Fprintf(os.Stderr, `{"error": "Failed to marshal log entry", "detail": "%v", "original_message": "%s"}\n`, err, message)
+
+	// ВОТ ОШИБКА! У вас было перепутано:
+	// if jsonBytes, err := json.Marshal(entry); err != nil {
+	//     fmt.Println(string(jsonBytes))  <- это выполнялось при ОШИБКЕ
+	// } else {
+	//     fmt.Fprintf(os.Stderr, ...)     <- это при успехе
+	// }
+
+	jsonBytes, err := json.Marshal(entry)
+	if err != nil {
+		// При ошибке маршалинга - выводим ошибку
+		fmt.Fprintf(os.Stderr, `{"error": "Failed to marshal log entry", "detail": "%v", "original_message": "%s"}`+"\n", err, message)
+		return
 	}
+
+	// При успехе - выводим JSON
+	fmt.Println(string(jsonBytes))
 }
+
 func (l *Logger) Info(message string, fields ...Field) {
 	l.logJSON("INFO", message, fields...)
 }
+
 func (l *Logger) Debug(message string, fields ...Field) {
 	l.logJSON("DEBUG", message, fields...)
 }
+
 func (l *Logger) Error(message string, err error, fields ...Field) {
-	allFiedls := append([]Field{F("error_details", err.Error())}, fields...)
-	l.logJSON("Error", message, allFiedls...)
+	allFields := append([]Field{F("error", map[string]string{
+		"msg": err.Error(),
+	})}, fields...)
+	l.logJSON("ERROR", message, allFields...) // Было "Error", должно быть "ERROR"
 }
 
 func (l *Logger) WithAction(action string) *Logger {
-	return NewLogger(l.action, action, strings.ToUpper(l.service))
+	return NewLogger(l.service, action, strings.ToLower(mapNumberToLevel(l.minLevel)))
+}
+
+func mapNumberToLevel(level int) string {
+	switch level {
+	case 0:
+		return "DEBUG"
+	case 1:
+		return "INFO"
+	case 2:
+		return "ERROR"
+	default:
+		return "INFO"
+	}
 }

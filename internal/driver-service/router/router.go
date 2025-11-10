@@ -33,7 +33,6 @@ func (r *Router) SetupRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Public routes (no authentication required)
-	mux.HandleFunc("POST /drivers/register", r.api.RegisterDriverHandler)
 	mux.HandleFunc("POST /drivers/login", r.api.LoginHandler)
 	mux.HandleFunc("GET /health", r.healthCheckHandler)
 
