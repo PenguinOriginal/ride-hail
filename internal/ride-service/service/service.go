@@ -38,7 +38,7 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 
 	now := time.Now()
 
-	// Create pickup coordinate
+	// Create pickup coordinate (ride-specific, not current location)
 	pickupCoord := &models.Coordinate{
 		ID:         utils.GenerateID(),
 		CreatedAt:  now,
@@ -48,10 +48,10 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 		Address:    req.PickupAddress,
 		Latitude:   req.PickupLatitude,
 		Longitude:  req.PickupLongitude,
-		IsCurrent:  true,
+		IsCurrent:  false, // This is ride-specific coordinate, not current location
 	}
 
-	// Create destination coordinate
+	// Create destination coordinate (ride-specific, not current location)
 	destCoord := &models.Coordinate{
 		ID:         utils.GenerateID(),
 		CreatedAt:  now,
@@ -61,7 +61,7 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 		Address:    req.DestinationAddress,
 		Latitude:   req.DestinationLatitude,
 		Longitude:  req.DestinationLongitude,
-		IsCurrent:  true,
+		IsCurrent:  false, // This is ride-specific coordinate, not current location
 	}
 	// Insert coordinates into database
 	if err := s.repo.CreateCoordinate(pickupCoord); err != nil {

@@ -49,6 +49,8 @@ func (r *Router) SetupRoutes() *http.ServeMux {
 	mux.Handle("POST /drivers/{driver_id}/location", r.protectedWithVerification(r.api.UpdateLocationHandler))
 
 	// Ride management (requires JWT + auto-verification)
+	mux.Handle("POST /drivers/{driver_id}/accept", r.protectedWithVerification(r.api.AcceptRideHandler))
+	mux.Handle("POST /drivers/{driver_id}/decline", r.protectedWithVerification(r.api.DeclineRideHandler))
 	mux.Handle("POST /drivers/{driver_id}/start", r.protectedWithVerification(r.api.StartRideHandler))
 	mux.Handle("POST /drivers/{driver_id}/complete", r.protectedWithVerification(r.api.CompleteRideHandler))
 

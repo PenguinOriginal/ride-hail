@@ -8,6 +8,7 @@ import (
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
 	"ride-hail/internal/rabbitmq"
+	"time"
 )
 
 type AdminServiceInterface interface {
@@ -15,6 +16,22 @@ type AdminServiceInterface interface {
 	VerifyDriver(ctx context.Context, driverID string) error
 	GetAllDrivers(ctx context.Context) ([]*models.Driver, error)
 	GetDriverByID(ctx context.Context, driverID string) (*models.Driver, error)
+	GetSystemOverview(ctx context.Context) (*SystemOverview, error)
+	GetActiveRides(ctx context.Context, limit, offset int) (*ActiveRidesResponse, error)
+}
+
+type SystemOverview struct {
+	Timestamp          string                       `json:"timestamp"`
+	Metrics            repository.SystemMetrics     `json:"metrics"`
+	DriverDistribution map[string]int               `json:"driver_distribution"`
+	Hotspots           []repository.LocationHotspot `json:"hotspots"`
+}
+
+type ActiveRidesResponse struct {
+	Rides      []repository.ActiveRide `json:"rides"`
+	TotalCount int                     `json:"total_count"`
+	Page       int                     `json:"page"`
+	PageSize   int                     `json:"page_size"`
 }
 
 type AdminService struct {
@@ -134,4 +151,76 @@ func (s *AdminService) GetDriverByID(ctx context.Context, driverID string) (*mod
 	}
 
 	return driver, nil
+}
+
+func (s *AdminService) GetSystemOverview(ctx context.Context) (*SystemOverview, error) {
+	s.log.Info("Admin getting system overview")
+
+	// Получаем статистику из репозитория
+	stats, err := s.repo.GetSystemStatistics(ctx)
+	if err != nil {
+		s.log.Error("Failed to get system statistics", err)
+		return nil, fmt.Errorf("failed to get system statistics: %w", err)
+	}
+
+	overview := &SystemOverview{
+		Timestamp:          time.Now().Format(time.RFC3339),
+		Metrics:            *stats,
+		DriverDistribution: make(map[string]int),
+		Hotspots:           []repository.LocationHotspot{},
+	}
+
+	// Получаем распределение водителей по типам транспорта
+	distribution, err := s.repo.GetDriverDistribution(ctx)
+	if err != nil {
+		s.log.Error("Failed to get driver distribution", err)
+		// Не возвращаем ошибку, просто логируем
+		overview.DriverDistribution = map[string]int{
+			"ECONOMY": 0,
+			"PREMIUM": 0,
+			"XL":      0,
+		}
+	} else {
+		overview.DriverDistribution = distribution
+	}
+
+	// Получаем горячие точки
+	hotspots, err := s.repo.GetLocationHotspots(ctx, 5) // топ 5 локаций
+	if err != nil {
+		s.log.Error("Failed to get location hotspots", err)
+		// Не возвращаем ошибку, просто логируем
+		overview.Hotspots = []repository.LocationHotspot{}
+	} else {
+		overview.Hotspots = hotspots
+	}
+
+	return overview, nil
+}
+
+func (s *AdminService) GetActiveRides(ctx context.Context, limit, offset int) (*ActiveRidesResponse, error) {
+	s.log.Info("Admin getting active rides",
+		logger.F("limit", limit),
+		logger.F("offset", offset))
+
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	activeRides, totalCount, err := s.repo.GetActiveRides(ctx, limit, offset)
+	if err != nil {
+		s.log.Error("Failed to get active rides", err)
+		return nil, fmt.Errorf("failed to get active rides: %w", err)
+	}
+
+	response := &ActiveRidesResponse{
+		Rides:      activeRides,
+		TotalCount: totalCount,
+		Page:       (offset / limit) + 1,
+		PageSize:   limit,
+	}
+
+	return response, nil
 }

@@ -8,6 +8,7 @@ import (
 	utils "ride-hail/internal/driver-service/utils"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
+	"strconv"
 	"strings"
 )
 
@@ -174,4 +175,42 @@ func (h *AdminApi) HealthCheckHandler(w http.ResponseWriter, r *http.Request) {
 		"status":  "ok",
 		"service": "admin-service",
 	}, http.StatusOK)
+}
+
+// GetSystemOverviewHandler returns real system statistics
+func (h *AdminApi) GetSystemOverviewHandler(w http.ResponseWriter, r *http.Request) {
+	overview, err := h.service.GetSystemOverview(r.Context())
+	if err != nil {
+		h.errorResponse(w, r, err, http.StatusInternalServerError)
+		return
+	}
+
+	h.respond(w, r, overview, http.StatusOK)
+}
+
+// GetActiveRidesHandler returns current active rides with pagination
+func (h *AdminApi) GetActiveRidesHandler(w http.ResponseWriter, r *http.Request) {
+	// Параметры пагинации
+	limit := 20
+	offset := 0
+
+	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
+		if parsedLimit, err := strconv.Atoi(limitStr); err == nil && parsedLimit > 0 && parsedLimit <= 100 {
+			limit = parsedLimit
+		}
+	}
+
+	if offsetStr := r.URL.Query().Get("offset"); offsetStr != "" {
+		if parsedOffset, err := strconv.Atoi(offsetStr); err == nil && parsedOffset >= 0 {
+			offset = parsedOffset
+		}
+	}
+
+	activeRides, err := h.service.GetActiveRides(r.Context(), limit, offset)
+	if err != nil {
+		h.errorResponse(w, r, err, http.StatusInternalServerError)
+		return
+	}
+
+	h.respond(w, r, activeRides, http.StatusOK)
 }

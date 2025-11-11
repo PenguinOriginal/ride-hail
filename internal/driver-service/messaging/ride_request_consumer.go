@@ -12,8 +12,6 @@ import (
 	"ride-hail/internal/rabbitmq"
 	"sync"
 	"time"
-
-	
 )
 
 func generateOfferID(rideID string) string {
@@ -114,6 +112,11 @@ func (c *RideRequestConsumer) StartConsuming(ctx context.Context) error {
 			c.log.Info("Stopping ride request consumer")
 			return nil
 		case msg := <-msgs:
+			// Проверяем, что канал не закрыт
+			if len(msg.Body) == 0 && msg.RoutingKey == "" {
+				c.log.Info("Received empty message, skipping")
+				continue
+			}
 			if err := c.handleRideRequest(ctx, msg.Body, msg.RoutingKey); err != nil {
 				c.log.Error("Failed to handle ride request", err)
 				msg.Nack(false, false) // Не возвращаем в очередь при ошибке
@@ -126,6 +129,11 @@ func (c *RideRequestConsumer) StartConsuming(ctx context.Context) error {
 
 // handleRideRequest обрабатывает входящий запрос на поездку
 func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte, routingKey string) error {
+	// Проверяем, что сообщение не пустое
+	if len(body) == 0 {
+		return fmt.Errorf("received empty message")
+	}
+
 	var request RideRequest
 	if err := json.Unmarshal(body, &request); err != nil {
 		return fmt.Errorf("failed to unmarshal ride request: %w", err)

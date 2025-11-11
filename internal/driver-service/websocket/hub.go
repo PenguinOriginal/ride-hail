@@ -68,7 +68,7 @@ func (h *Hub) Run() {
 			h.log.Info("Driver connected via WebSocket", logger.F("driver_id", conn.DriverID))
 		case conn := <-h.unregister:
 			h.mu.Lock()
-			if _, ok := h.drivers[conn.DriverID]; !ok {
+			if _, ok := h.drivers[conn.DriverID]; ok {
 				delete(h.drivers, conn.DriverID)
 				close(conn.Send)
 			}
@@ -78,7 +78,7 @@ func (h *Hub) Run() {
 		case message := <-h.broadcast:
 			h.mu.Lock()
 			conn, ok := h.drivers[message.DriverID]
-			h.mu.RUnlock()
+			h.mu.Unlock()
 			if ok {
 				select {
 				case conn.Send <- message.Data:
@@ -173,7 +173,7 @@ func (c *DriverConnection) readPump() {
 	}
 }
 
-func (c *DriverConnection) handleMessage(message []byte) {
+func (c *DriverConnection)handleMessage(message []byte){
 	var wsMsg models.WebSocketMessage
 
 	if err := json.Unmarshal(message, &wsMsg); err != nil {

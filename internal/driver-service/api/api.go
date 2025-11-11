@@ -325,3 +325,95 @@ func (h *DriverApi) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	h.respond(w, r, response, http.StatusOK)
 }
+
+// RideOfferResponse represents response to a ride offer
+type RideOfferResponse struct {
+	RideID   string `json:"ride_id"`
+	Response string `json:"response"` // "ACCEPT" or "DECLINE"
+	Reason   string `json:"reason,omitempty"`
+}
+
+// AcceptRideRequest represents request to accept a ride
+type AcceptRideRequest struct {
+	RideID           string  `json:"ride_id"`
+	EstimatedArrival int     `json:"estimated_arrival_minutes"`
+	CurrentLatitude  float64 `json:"current_latitude"`
+	CurrentLongitude float64 `json:"current_longitude"`
+}
+
+// AcceptRideResponse represents response after accepting a ride
+type AcceptRideResponse struct {
+	RideID           string `json:"ride_id"`
+	Status           string `json:"status"`
+	Message          string `json:"message"`
+	EstimatedArrival string `json:"estimated_arrival"`
+}
+
+// AcceptRideHandler handles ride acceptance by driver
+func (h *DriverApi) AcceptRideHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		h.errorResponse(w, r, fmt.Errorf("method not allowed"), http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Extract driver ID from URL path
+	driverID := strings.TrimPrefix(r.URL.Path, "/drivers/")
+	driverID = strings.Split(driverID, "/")[0]
+
+	var req AcceptRideRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.errorResponse(w, r, fmt.Errorf("invalid request body"), http.StatusBadRequest)
+		return
+	}
+
+	// For demo purposes, simulate ride acceptance
+	estimatedArrival := time.Now().Add(time.Duration(req.EstimatedArrival) * time.Minute)
+
+	response := AcceptRideResponse{
+		RideID:           req.RideID,
+		Status:           "ACCEPTED",
+		Message:          "Ride accepted successfully. Heading to pickup location.",
+		EstimatedArrival: estimatedArrival.Format("2006-01-02T15:04:05Z"),
+	}
+
+	h.log.Info("Driver accepted ride",
+		logger.F("driver_id", driverID),
+		logger.F("ride_id", req.RideID),
+		logger.F("estimated_arrival", req.EstimatedArrival),
+	)
+
+	h.respond(w, r, response, http.StatusOK)
+}
+
+// DeclineRideHandler handles ride decline by driver
+func (h *DriverApi) DeclineRideHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		h.errorResponse(w, r, fmt.Errorf("method not allowed"), http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Extract driver ID from URL path
+	driverID := strings.TrimPrefix(r.URL.Path, "/drivers/")
+	driverID = strings.Split(driverID, "/")[0]
+
+	var req RideOfferResponse
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.errorResponse(w, r, fmt.Errorf("invalid request body"), http.StatusBadRequest)
+		return
+	}
+
+	response := map[string]interface{}{
+		"ride_id": req.RideID,
+		"status":  "DECLINED",
+		"message": "Ride declined successfully",
+		"reason":  req.Reason,
+	}
+
+	h.log.Info("Driver declined ride",
+		logger.F("driver_id", driverID),
+		logger.F("ride_id", req.RideID),
+		logger.F("reason", req.Reason),
+	)
+
+	h.respond(w, r, response, http.StatusOK)
+}
