@@ -12,6 +12,7 @@ import (
 	"ride-hail/internal/logger"
 	"ride-hail/internal/rabbitmq"
 	"ride-hail/internal/ride-service/api"
+	"ride-hail/internal/ride-service/consumers"
 	"ride-hail/internal/ride-service/repository"
 	"ride-hail/internal/ride-service/router"
 	"ride-hail/internal/ride-service/service"
@@ -19,7 +20,6 @@ import (
 	"ride-hail/internal/shutdown"
 )
 
-// httpServerAdapter adapts http.Server to implement Shutdownable interface
 type httpServerAdapter struct {
 	server *http.Server
 	log    *logger.Logger
@@ -42,17 +42,20 @@ func main() {
 	}
 
 	log := logger.NewLogger(cfg.ServiceName, "main_startup", cfg.LogLevel)
-	log.Info("Starting service startup process...")
+	log.Info("Starting Ride Service...")
 
 	coordinator := shutdown.NewCoordinator(log)
+
+	// Database connection
 	db, err := database.NewDB(cfg, log)
 	if err != nil {
-		log.Error("Error to connect database %v \n", err)
+		log.Error("Error to connect database", err)
 		os.Exit(1)
 	}
 	defer db.Close()
 	coordinator.AddService("Database", db)
 
+	// RabbitMQ connection
 	rabbit := rabbitmq.NewRabbitMQService(cfg, log)
 	if err := rabbit.Connect(); err != nil {
 		log.Error("Failed to connect to RabbitMQ. Exiting.", err)
@@ -62,40 +65,77 @@ func main() {
 	defer rabbit.Close()
 	coordinator.AddService("RabbitMQ", rabbit)
 
+	// Inject DB pool into RabbitMQ service for coordinate lookups
+	rabbit.SetDB(db.Pool)
+
+	// Declare queues
+	if err := rabbit.DeclareQueue("driver_responses", true, false, false, false, nil); err != nil {
+		log.Error("Failed to declare driver_responses queue", err)
+		os.Exit(1)
+	}
+
+	if err := rabbit.BindQueue("driver_responses", "driver.response.*", "driver_topic", false, nil); err != nil {
+		log.Error("Failed to bind driver_responses queue", err)
+		os.Exit(1)
+	}
+
+	if err := rabbit.DeclareQueue("location_updates_ride", true, false, false, false, nil); err != nil {
+		log.Error("Failed to declare location_updates_ride queue", err)
+		os.Exit(1)
+	}
+
+	if err := rabbit.BindQueue("location_updates_ride", "", "location_fanout", false, nil); err != nil {
+		log.Error("Failed to bind location_updates_ride queue", err)
+		os.Exit(1)
+	}
+
+	// Repository
 	repo := repository.NewRideRepository(db.Pool)
 
-	svc := service.NewRideService(repo, rabbit)
-
+	// WebSocket Hub
 	hub := websocket.NewHub()
 	go hub.Run()
 
+	// Service
+	svc := service.NewRideService(repo, rabbit, hub, log)
+
+	// Start consumers
+	driverConsumer := consumers.NewDriverResponseConsumer(rabbit, svc, log)
+	if err := driverConsumer.Start(); err != nil {
+		log.Error("Failed to start driver response consumer", err)
+		os.Exit(1)
+	}
+
+	locationConsumer := consumers.NewLocationUpdateConsumer(rabbit, svc, log)
+	if err := locationConsumer.Start(); err != nil {
+		log.Error("Failed to start location update consumer", err)
+		os.Exit(1)
+	}
+
+	// API handlers
 	handlers := api.NewRideAPI(svc)
 
-	r := router.NewRouter(handlers)
+	// Router with WebSocket
+	r := router.NewRouter(handlers, hub)
 
-	// Create HTTP server
+	// HTTP server
 	server := &http.Server{
 		Addr:    fmt.Sprintf(":%s", cfg.ServicePortRide),
 		Handler: r,
 	}
 
-	// Create server adapter
 	serverAdapter := &httpServerAdapter{
 		server: server,
 		log:    log,
 	}
 
-	// Start server
 	go func() {
-		log.Info(fmt.Sprintf("Starting ride service on port %s", cfg.ServicePortRide))
+		log.Info(fmt.Sprintf("Ride Service listening on port %s", cfg.ServicePortRide))
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Error("Failed to start server", err)
 		}
 	}()
 
-	// Add HTTP server adapter to shutdown coordinator
 	coordinator.AddService("HTTP Server", serverAdapter)
-
-	// Start graceful shutdown coordinator
 	coordinator.WithAndShutdown()
 }

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"ride-hail/internal/logger"
 )
@@ -66,7 +67,7 @@ func (m *JWTMiddleware) RequireDriverAuth(next http.Handler) http.Handler {
 
 		// Check if user is a driver
 		if claims.Role != "DRIVER" {
-			m.log.Error("Access denied: user is not a driver", nil, logger.F("role", claims.Role))
+			m.log.Error("Access denied: user is not a driver", fmt.Errorf("invalid role: %s", claims.Role), logger.F("role", claims.Role))
 			http.Error(w, "Forbidden: driver role required", http.StatusForbidden)
 			return
 		}
@@ -74,7 +75,7 @@ func (m *JWTMiddleware) RequireDriverAuth(next http.Handler) http.Handler {
 		// Check if driver_id in path matches token
 		driverIDFromPath := r.PathValue("driver_id")
 		if driverIDFromPath != "" && claims.DriverID != driverIDFromPath {
-			m.log.Error("Access denied: driver_id mismatch", nil,
+			m.log.Error("Access denied: driver_id mismatch", fmt.Errorf("driver_id mismatch: token=%s path=%s", claims.DriverID, driverIDFromPath),
 				logger.F("token_driver_id", claims.DriverID),
 				logger.F("path_driver_id", driverIDFromPath))
 			http.Error(w, "Forbidden: driver_id mismatch", http.StatusForbidden)

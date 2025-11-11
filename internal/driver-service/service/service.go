@@ -213,7 +213,7 @@ func (s *DriverService) AuthenticateDriver(ctx context.Context, email, password 
 
 	// Проверяем пароль (пока что простая проверка, нужно использовать bcrypt)
 	if user.PasswordHash != password {
-		s.log.Error("Invalid password attempt", nil, logger.F("email", email))
+		s.log.Error("Invalid password attempt", fmt.Errorf("invalid password for email: %s", email), logger.F("email", email))
 		return nil, nil, fmt.Errorf("invalid password")
 	}
 

@@ -50,13 +50,13 @@ func main() {
 	defer rabbit.Close()
 	coordinator.AddService("RabbitMQ", rabbit)
 
-	// Initialize services
-	repo := adminRepo.NewAdminRepository(db, log)
-	service := adminService.NewAdminService(rabbit, repo, log)
-
 	// Initialize JWT service
 	jwtService := auth.NewJWTService(cfg.JWTSecret)
 	jwtMiddleware := auth.NewJWTMiddleware(jwtService, log)
+
+	// Initialize services
+	repo := adminRepo.NewAdminRepository(db, log)
+	service := adminService.NewAdminService(rabbit, repo, jwtService, log) 
 
 	// Initialize API and router
 	adminApi := adminAPI.NewAdminApi(service, log)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"ride-hail/internal/admin-service/repository"
+	"ride-hail/internal/auth"
 	utils "ride-hail/internal/driver-service/utils"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
@@ -18,6 +19,8 @@ type AdminServiceInterface interface {
 	GetDriverByID(ctx context.Context, driverID string) (*models.Driver, error)
 	GetSystemOverview(ctx context.Context) (*SystemOverview, error)
 	GetActiveRides(ctx context.Context, limit, offset int) (*ActiveRidesResponse, error)
+	RegisterPassenger(ctx context.Context, email, password, firstName, lastName, phone string) (*models.User, error)
+	AuthenticatePassenger(ctx context.Context, email, password string) (*models.User, string, error)
 }
 
 type SystemOverview struct {
@@ -35,16 +38,18 @@ type ActiveRidesResponse struct {
 }
 
 type AdminService struct {
-	log  *logger.Logger
-	repo repository.AdminRepositoryInterface
-	mq   *rabbitmq.RabbitMQService
+	log        *logger.Logger
+	repo       repository.AdminRepositoryInterface
+	mq         *rabbitmq.RabbitMQService
+	jwtService *auth.JWTService
 }
 
-func NewAdminService(mq *rabbitmq.RabbitMQService, repo repository.AdminRepositoryInterface, log *logger.Logger) *AdminService {
+func NewAdminService(mq *rabbitmq.RabbitMQService, repo repository.AdminRepositoryInterface, jwtService *auth.JWTService, log *logger.Logger) *AdminService {
 	return &AdminService{
-		log:  log.WithAction("admin_service"),
-		repo: repo,
-		mq:   mq,
+		log:        log.WithAction("admin_service"),
+		repo:       repo,
+		mq:         mq,
+		jwtService: jwtService,
 	}
 }
 
@@ -63,6 +68,13 @@ func (s *AdminService) RegisterDriver(ctx context.Context, user *models.User, dr
 	if err := utils.ValidateVehicleType(driver.VehicleType); err != nil {
 		return fmt.Errorf("invalid vehicle type: %w", err)
 	}
+
+	// Hash password
+	hashedPassword, err := utils.HashPassword(user.PasswordHash)
+	if err != nil {
+		return fmt.Errorf("failed to hash password: %w", err)
+	}
+	user.PasswordHash = hashedPassword
 
 	// Set default values
 	user.Role = models.UserRoleDriver
@@ -223,4 +235,84 @@ func (s *AdminService) GetActiveRides(ctx context.Context, limit, offset int) (*
 	}
 
 	return response, nil
+}
+
+// RegisterPassenger registers a new passenger
+func (s *AdminService) RegisterPassenger(ctx context.Context, email, password, firstName, lastName, phone string) (*models.User, error) {
+	s.log.Info("Registering new passenger",
+		logger.F("email", email),
+		logger.F("first_name", firstName),
+		logger.F("last_name", lastName))
+
+	// Валидация email
+	if !utils.IsValidEmail(email) {
+		return nil, fmt.Errorf("invalid email format")
+	}
+
+	// Проверяем, не существует ли уже пользователь
+	existingUser, err := s.repo.GetUserByEmail(ctx, email)
+	if err == nil && existingUser != nil {
+		return nil, fmt.Errorf("user with email %s already exists", email)
+	}
+
+	// Хешируем пароль
+	hashedPassword, err := utils.HashPassword(password)
+	if err != nil {
+		s.log.Error("Failed to hash password", err)
+		return nil, fmt.Errorf("failed to hash password: %w", err)
+	}
+
+	// Создаем пользователя
+	user := &models.User{
+		Email:        email,
+		Role:         models.UserRolePassenger,
+		Status:       models.UserStatusActive,
+		PasswordHash: hashedPassword,
+		// Attrs можно использовать для хранения имени и телефона в JSON
+		Attrs: []byte(fmt.Sprintf(`{"first_name": "%s", "last_name": "%s", "phone": "%s"}`, firstName, lastName, phone)),
+	}
+
+	// Сохраняем в репозиторий
+	err = s.repo.CreateUser(ctx, user)
+	if err != nil {
+		s.log.Error("Failed to create passenger", err, logger.F("email", email))
+		return nil, fmt.Errorf("failed to create passenger: %w", err)
+	}
+
+	s.log.Info("Passenger registered successfully", logger.F("user_id", user.ID))
+	return user, nil
+}
+
+// AuthenticatePassenger authenticates a passenger and returns user and token
+func (s *AdminService) AuthenticatePassenger(ctx context.Context, email, password string) (*models.User, string, error) {
+	s.log.Info("Authenticating passenger", logger.F("email", email))
+
+	// Получаем пользователя по email
+	user, err := s.repo.GetUserByEmail(ctx, email)
+	if err != nil {
+		s.log.Error("Failed to find passenger", err, logger.F("email", email))
+		return nil, "", fmt.Errorf("invalid credentials")
+	}
+
+	// Проверяем, что это пассажир
+	if user.Role != models.UserRolePassenger {
+		s.log.Error("User is not a passenger", fmt.Errorf("wrong role: %s", user.Role), logger.F("email", email))
+		return nil, "", fmt.Errorf("invalid credentials")
+	}
+
+	// Проверяем пароль
+	if !utils.CheckPassword(password, user.PasswordHash) {
+		s.log.Error("Invalid password", fmt.Errorf("password mismatch"), logger.F("email", email))
+		return nil, "", fmt.Errorf("invalid credentials")
+	}
+
+	// Создаем JWT токен (24 часа)
+	token, err := s.jwtService.GenerateToken(user.ID, "", string(user.Role), user.Email, 24*time.Hour)
+	if err != nil {
+		s.log.Error("Failed to generate token", err, logger.F("user_id", user.ID))
+		return nil, "", fmt.Errorf("failed to generate token: %w", err)
+	}
+
+	s.log.Info("Passenger authenticated successfully", logger.F("user_id", user.ID))
+	return user, token, nil
 }

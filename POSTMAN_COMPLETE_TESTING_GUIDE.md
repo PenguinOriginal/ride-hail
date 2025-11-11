@@ -90,7 +90,22 @@ if (pm.response.code === 201) {
     console.log("Passenger registered with ID:", response.passenger_id);
 }
 ```
-
+{
+    "passenger_id": "5bbf9202-b766-4fb0-94a8-97d77d86f932",
+    "email": "mmoldabekov@gmail.com",
+    "first_name": "Test",
+    "last_name": "Passenger",
+    "status": "ACTIVE",
+    "message": "Passenger successfully registered"
+    
+}
+{
+    "token": "passenger-token-b917866f9c62f2bd0427bece8613ced4",
+    "user_id": "passenger-mmoldabekov",
+    "passenger_id": "passenger-mmoldabekov",
+    "email": "mmoldabekov@gmail.com",
+    "expires_in": 86400
+}
 #### 2.2 Логин пассажира
 ```
 POST {{base_url_ride}}/passengers/login
@@ -117,7 +132,58 @@ if (pm.response.code === 200) {
 ```
 POST {{base_url_admin}}/admin/drivers/register
 Content-Type: application/json
-
+ridehail_driver_service  | goroutine 64 [running]:
+ridehail_driver_service  | net/http.(*conn).serve.func1()
+ridehail_driver_service  |      net/http/server.go:1947 +0xbe
+ridehail_driver_service  | panic({0x90e060?, 0xe3dbe0?})
+ridehail_driver_service  |      runtime/panic.go:792 +0x132
+ridehail_driver_service  | ride-hail/internal/logger.(*Logger).Error(0xc00027af60, {0x9d22d5, 0x21}, {0x0, 0x0}, {0xc0001f18f0, 0x2, 0xc000188030?})
+ridehail_driver_service  |      ride-hail/internal/logger/logger.go:100 +0x64
+ridehail_driver_service  | ride-hail/internal/driver-service/router.(*Router).SetupRoutes.(*Router).protectedWithVerification.(*JWTMiddleware).RequireDriverAuth.func8({0xa82b20, 0xc00030c380}, 0xc00016edc0)
+ridehail_driver_service  |      ride-hail/internal/auth/middleware.go:77 +0x319       
+ridehail_driver_service  | net/http.HandlerFunc.ServeHTTP(0xc00027c3c0?, {0xa82b20?, 0xc00030c380?}, 0x9c556b?)
+ridehail_driver_service  |      net/http/server.go:2294 +0x29
+ridehail_driver_service  | net/http.(*ServeMux).ServeHTTP(0x9c4e53?, {0xa82b20, 0xc00030c380}, 0xc00016edc0)
+ridehail_driver_service  |      net/http/server.go:2822 +0x1c4
+ridehail_driver_service  | main.main.(*Router).LoggingMiddleware.func4({0xa82b20, 0xc00030c380}, 0xc00016edc0)
+ridehail_driver_service  |      ride-hail/internal/driver-service/router/router.go:75 
++0x211
+ridehail_driver_service  | net/http.HandlerFunc.ServeHTTP(0xc00011fef0?, {0xa82b20?, 0xc00030c380?}, 0x9cd9e3?)
+ridehail_driver_service  |      net/http/server.go:2294 +0x29
+ridehail_driver_service  | 2025/11/11 10:51:38 http: panic serving 172.19.0.1:49150: runtime error: invalid memory address or nil pointer dereference
+ridehail_driver_service  | main.main.(*Router).CORSMiddleware.func5({0xa82b20, 0xc00030c380}, 0xc00016edc0)
+ridehail_driver_service  |      ride-hail/internal/driver-service/router/router.go:91 
++0x10d
+ridehail_driver_service  | net/http.HandlerFunc.ServeHTTP(0x415ae5?, {0xa82b20?, 0xc00030c380?}, 0xc00030c301?)
+ridehail_driver_service  |      net/http/server.go:2294 +0x29
+ridehail_driver_service  | net/http.serverHandler.ServeHTTP({0xa7fd70?}, {0xa82b20?, 0xc00030c380?}, 0x6?)
+ridehail_driver_service  |      net/http/server.go:3301 +0x8e
+ridehail_driver_service  | net/http.(*conn).serve(0xc00021c510, {0xa83ab0, 0xc0000a4660})
+ridehail_driver_service  |      net/http/server.go:2102 +0x625
+ridehail_driver_service  | created by net/http.(*Server).Serve in goroutine 60        
+ridehail_driver_service  |      net/http/server.go:3454 +0x485
+ridehail_driver_service  | goroutine 64 [running]:
+ridehail_driver_service  | net/http.(*conn).serve.func1()
+ridehail_driver_service  |      net/http/server.go:1947 +0xbe
+ridehail_driver_service  | panic({0x90e060?, 0xe3dbe0?})
+ridehail_driver_service  |      runtime/panic.go:792 +0x132
+ridehail_driver_service  | ride-hail/internal/logger.(*Logger).Error(0xc00027af60, {0x9d22d5, 0x21}, {0x0, 0x0}, {0xc0001f18f0, 0x2, 0xc000188030?})
+ridehail_driver_service  |      ride-hail/internal/logger/logger.go:100 +0x64
+ridehail_driver_service  | ride-hail/internal/driver-service/router.(*Router).SetupRoutes.(*Router).protectedWithVerification.(*JWTMiddleware).RequireDriverAuth.func8({0xa82b20, 0xc00030c380}, 0xc00016edc0)
+ridehail_driver_service  |      ride-hail/internal/auth/middleware.go:77 +0x319       
+ridehail_driver_service  | net/http.HandlerFunc.ServeHTTP(0xc00027c3c0?, {0xa82b20?, 0xc00030c380?}, 0x9c556b?)
+ridehail_driver_service  |      net/http/server.go:2294 +0x29
+ridehail_driver_service  | net/http.(*ServeMux).ServeHTTP(0x9c4e53?, {0xa82b20, 0xc00030c380}, 0xc00016edc0)
+ridehail_driver_service  |      net/http/server.go:2822 +0x1c4
+ridehail_driver_service  | main.main.(*Router).LoggingMiddleware.func4({0xa82b20, 0xc00030c380}, 0xc00016edc0)
+ridehail_driver_service  |      ride-hail/internal/driver-service/router/router.go:75 
++0x211
+ridehail_driver_service  | net/http.HandlerFunc.ServeHTTP(0xc00011fef0?, {0xa82b20?, 0xc00030c380?}, 0x9cd9e3?)
+ridehail_driver_service  |      net/http/server.go:2294 +0x29
+ridehail_driver_service  | main.main.(*Router).CORSMiddleware.func5({0xa82b20, 0xc00030c380}, 0xc00016edc0)
+ridehail_driver_service  |      ride-hail/internal/driver-service/router/router.go:91 
++0x10d
+ridehail_driver_service  | net/http.HandlerFunc.ServeHTTP(0x415ae5?, {0xa82b20?, 0xc00030c380?}, 0xc00030c301?)
 {
   "email": "{{test_email_driver}}",
   "password": "{{test_password}}",
@@ -143,8 +209,10 @@ if (pm.response.code === 201) {
 
 #### 3.2 Верификация водителя
 ```
-POST {{base_url_admin}}/admin/drivers/{{driver_id}}/verify
+PUT {{base_url_admin}}/admin/drivers/{{driver_id}}/verify
 ```
+
+**Примечание:** Используется PUT метод для верификации водителя.
 
 #### 3.3 Логин водителя
 ```
@@ -157,11 +225,24 @@ Content-Type: application/json
 }
 ```
 
+**Ожидаемый результат:**
+```json
+{
+  "token": "driver-token-abc123...",
+  "driver_id": "driver-abc123...",
+  "email": "testdriver@example.com",
+  "expires_in": 86400
+}
+```
+
 **Post-request Script:**
 ```javascript
 if (pm.response.code === 200) {
     const response = pm.response.json();
     pm.environment.set("driver_token", response.token);
+    pm.environment.set("driver_id", response.driver_id);
+    console.log("Driver logged in with token:", response.token);
+    console.log("Driver ID:", response.driver_id);
 }
 ```
 
@@ -495,8 +576,19 @@ password
 password
 admin
 qwerty
+12345
+password123
+admin123
+root
+test
 ...
 ```
+
+**Настройка Runner:**
+- Коллекция: Brute Force Test
+- Итерации: 100+
+- Данные: CSV файл с паролями
+- Задержка: 100ms (чтобы не перегружать сервер)
 
 ## Тестирование производительности
 

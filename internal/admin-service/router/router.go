@@ -30,27 +30,30 @@ func (r *Router) SetupRoutes() *http.ServeMux {
 	// Health check (public)
 	mux.HandleFunc("GET /health", r.api.HealthCheckHandler)
 
-	// Driver management routes (admin protected)
-	mux.Handle("POST /admin/drivers/register", r.protectedAdmin(r.api.RegisterDriverHandler))
-	mux.Handle("POST /admin/drivers/{driver_id}/verify", r.protectedAdmin(r.api.VerifyDriverHandler))
-	mux.Handle("GET /admin/drivers", r.protectedAdmin(r.api.GetAllDriversHandler))
-	mux.Handle("GET /admin/drivers/{driver_id}", r.protectedAdmin(r.api.GetDriverByIDHandler))
+	// Passenger registration and login (public) - ИСПРАВЛЕНО
+	mux.HandleFunc("POST /admin/passengers/register", r.api.RegisterPassengerHandler)
+	mux.HandleFunc("POST /admin/passengers/login", r.api.LoginPassengerHandler)
 
-	// Existing admin routes
-	mux.HandleFunc("GET /admin/overview", r.api.GetSystemOverviewHandler)
-	mux.HandleFunc("GET /admin/rides/active", r.api.GetActiveRidesHandler)
+	// Driver management routes (admin protected)
+	mux.HandleFunc("POST /admin/drivers/register", r.protectedAdminFunc(r.api.RegisterDriverHandler))
+	mux.HandleFunc("PUT /admin/drivers/{driver_id}/verify", r.protectedAdminFunc(r.api.VerifyDriverHandler))
+	mux.HandleFunc("GET /admin/drivers/{driver_id}", r.protectedAdminFunc(r.api.GetDriverByIDHandler))
+	mux.HandleFunc("GET /admin/drivers", r.protectedAdminFunc(r.api.GetAllDriversHandler))
+
+	// System monitoring routes (admin protected)
+	mux.HandleFunc("GET /admin/overview", r.protectedAdminFunc(r.api.GetSystemOverviewHandler))
+	mux.HandleFunc("GET /admin/rides/active", r.protectedAdminFunc(r.api.GetActiveRidesHandler))
 
 	return mux
 }
 
-// protectedAdmin applies admin authentication middleware
-func (r *Router) protectedAdmin(handler http.HandlerFunc) http.Handler {
-	// For now, we'll use basic admin auth, but this can be extended with proper JWT admin roles
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		// TODO: Implement proper admin authentication
+// protectedAdminFunc applies admin authentication middleware to a HandlerFunc
+func (r *Router) protectedAdminFunc(handler http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		// TODO: Implement proper admin authentication with JWT
 		// For now, allow all requests (remove this in production)
 		handler(w, req)
-	})
+	}
 }
 
 // LoggingMiddleware logs all HTTP requests

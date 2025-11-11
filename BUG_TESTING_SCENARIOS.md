@@ -22,7 +22,7 @@
 
 **Тест: Переполнение буфера в email поле**
 ```
-POST {{base_url_ride}}/passengers/register
+POST {{base_url_admin}}/admin/passengers/register
 Content-Type: application/json
 
 {
@@ -137,7 +137,7 @@ GET {{base_url_ride}}/rides/{{ride_id}}
 
 Запрос 1:
 ```
-POST {{base_url_ride}}/passengers/register
+POST {{base_url_admin}}/admin/passengers/register
 Content-Type: application/json
 
 {
@@ -150,7 +150,7 @@ Content-Type: application/json
 
 Запрос 2 (одновременно):
 ```
-POST {{base_url_ride}}/passengers/register
+POST {{base_url_admin}}/admin/passengers/register
 Content-Type: application/json
 
 {

@@ -1,11 +1,11 @@
 package api
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"ride-hail/internal/models"
 )
@@ -156,9 +156,24 @@ func (a *RideAPI) RegisterPassengerHandler(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// For now, create a simple passenger registration
-	// In production, you would hash the password and store in a users table
-	passengerID := fmt.Sprintf("passenger-%d", time.Now().Unix())
+	// Generate proper UUID v4
+	b := make([]byte, 16)
+	_, err := rand.Read(b)
+	if err != nil {
+		http.Error(w, "Failed to generate passenger ID", http.StatusInternalServerError)
+		return
+	}
+
+	// Set version (4) and variant bits
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+
+	passengerID := fmt.Sprintf("%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+		b[0], b[1], b[2], b[3],
+		b[4], b[5],
+		b[6], b[7],
+		b[8], b[9],
+		b[10], b[11], b[12], b[13], b[14], b[15])
 
 	response := RegisterPassengerResponse{
 		PassengerID: passengerID,
@@ -192,7 +207,9 @@ func (a *RideAPI) LoginPassengerHandler(w http.ResponseWriter, r *http.Request) 
 	passengerID := fmt.Sprintf("passenger-%s", strings.Split(req.Email, "@")[0])
 
 	// Create a simple JWT token (simplified for demo)
-	token := fmt.Sprintf("passenger-token-%d", time.Now().Unix())
+	b := make([]byte, 16)
+	rand.Read(b)
+	token := fmt.Sprintf("passenger-token-%x", b)
 
 	response := LoginPassengerResponse{
 		Token:       token,

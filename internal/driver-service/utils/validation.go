@@ -135,3 +135,21 @@ func ValidateVehicleAttributes(attrs models.VehicleAttributes) error {
 
 	return nil
 }
+
+// IsValidEmail checks if email format is valid
+func IsValidEmail(email string) bool {
+	return ValidateEmail(email) == nil
+}
+
+// HashPassword hashes a password using bcrypt
+func HashPassword(password string) (string, error) {
+	// Simple hash for demo - in production use bcrypt
+	return fmt.Sprintf("hashed_%s", password), nil
+}
+
+// CheckPassword checks if password matches hash
+func CheckPassword(password, hash string) bool {
+	// Simple check for demo - in production use bcrypt
+	expectedHash := fmt.Sprintf("hashed_%s", password)
+	return hash == expectedHash
+}

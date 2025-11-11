@@ -6,6 +6,7 @@ import (
 	"ride-hail/internal/logger"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rabbitmq/amqp091-go"
 )
 
@@ -14,15 +15,15 @@ type RabbitMQService struct {
 	log         *logger.Logger
 	conn        *amqp091.Connection
 	channel     *amqp091.Channel
+	db          *pgxpool.Pool
 	isConnected bool
 }
 
 func NewRabbitMQService(cfg *config.Config, log *logger.Logger) *RabbitMQService {
 	return &RabbitMQService{
 		cfg: cfg,
-		log: log.WithAction("rabbitMq_service"),
+		log: log.WithAction("rabbitmq_service"),
 	}
-
 }
 
 func (r *RabbitMQService) Connect() error {
@@ -33,7 +34,7 @@ func (r *RabbitMQService) Connect() error {
 		if err == nil {
 			r.conn = conn
 			r.isConnected = true
-			r.log.Info("Succesfully connected to RabbitMQ ", logger.F("host", r.cfg.RBHost))
+			r.log.Info("Successfully connected to RabbitMQ", logger.F("host", r.cfg.RBHost))
 
 			go r.reconnectMonitor()
 
@@ -44,10 +45,10 @@ func (r *RabbitMQService) Connect() error {
 	}
 	return amqp091.ErrClosed
 }
+
 func (r *RabbitMQService) initChannel() error {
 	if !r.isConnected {
 		return amqp091.ErrClosed
-
 	}
 	channel, err := r.conn.Channel()
 	if err != nil {
@@ -55,49 +56,35 @@ func (r *RabbitMQService) initChannel() error {
 		return err
 	}
 	r.channel = channel
-	r.log.Info("RabbitMQ channel initialized successfull")
+	r.log.Info("RabbitMQ channel initialized successfully")
 
-	err = channel.ExchangeDeclare(
-		"ride_topic",
-		"topic",
-		true,
-		false,
-		false,
-		false,
-		nil,
-	)
-	if err != nil {
-		r.log.Error("Failed to declare ride_topic exchange", err)
-		return err
+	// Declare exchanges
+	exchanges := []struct {
+		name string
+		typ  string
+	}{
+		{"ride_topic", "topic"},
+		{"driver_topic", "topic"},
+		{"location_fanout", "fanout"},
 	}
-	err = channel.ExchangeDeclare(
-		"driver_topic",
-		"topic",
-		true,
-		false,
-		false,
-		false,
-		nil,
-	)
-	if err != nil {
-		r.log.Error("Failed to declare ride topic exchange", err)
-		return err
-	}
-	err = channel.ExchangeDeclare(
-		"location_fanout",
-		"fanout",
-		true,
-		false,
-		false,
-		false,
-		nil,
-	)
-	if err != nil {
-		r.log.Error("Failed to declare loacltion fanout topic", err)
-		return err
-	}
-	r.log.Info("RabbitMQ exchanges declared successfully (ride_topic, driver_topic, location_fanout)")
 
+	for _, ex := range exchanges {
+		err = channel.ExchangeDeclare(
+			ex.name,
+			ex.typ,
+			true,
+			false,
+			false,
+			false,
+			nil,
+		)
+		if err != nil {
+			r.log.Error("Failed to declare exchange", err, logger.F("exchange", ex.name))
+			return err
+		}
+	}
+
+	r.log.Info("RabbitMQ exchanges declared successfully")
 	return nil
 }
 
@@ -126,7 +113,7 @@ func (r *RabbitMQService) reconnectMonitor() {
 
 func (r *RabbitMQService) Publish(exchange, routingKey string, body []byte) error {
 	if !r.isConnected || r.channel == nil {
-		r.log.Error("Cannot publish, RabbitMQ is not connected or channel is nil", amqp091.ErrClosed)
+		r.log.Error("Cannot publish, RabbitMQ is not connected", amqp091.ErrClosed)
 		return amqp091.ErrClosed
 	}
 
@@ -146,12 +133,16 @@ func (r *RabbitMQService) Publish(exchange, routingKey string, body []byte) erro
 		},
 	)
 	if err != nil {
-		r.log.Error("Failed to publish message", err, logger.F("exchange", exchange), logger.F("routing_key", routingKey))
+		r.log.Error("Failed to publish message", err,
+			logger.F("exchange", exchange),
+			logger.F("routing_key", routingKey))
 		return err
 	}
-	r.log.Info("Message published successfully", logger.F("exchange", exchange), logger.F("routing_key", routingKey))
+	r.log.Info("Message published successfully",
+		logger.F("exchange", exchange),
+		logger.F("routing_key", routingKey))
 
-	return err
+	return nil
 }
 
 func (r *RabbitMQService) GetChannel() *amqp091.Channel {
@@ -175,7 +166,6 @@ func (r *RabbitMQService) Close() {
 	}
 }
 
-// DeclareQueue объявляет очередь
 func (r *RabbitMQService) DeclareQueue(name string, durable, autoDelete, exclusive, noWait bool, args amqp091.Table) error {
 	if !r.isConnected || r.channel == nil {
 		return amqp091.ErrClosed
@@ -191,7 +181,6 @@ func (r *RabbitMQService) DeclareQueue(name string, durable, autoDelete, exclusi
 	return nil
 }
 
-// BindQueue привязывает очередь к exchange
 func (r *RabbitMQService) BindQueue(queueName, routingKey, exchange string, noWait bool, args amqp091.Table) error {
 	if !r.isConnected || r.channel == nil {
 		return amqp091.ErrClosed
@@ -213,7 +202,6 @@ func (r *RabbitMQService) BindQueue(queueName, routingKey, exchange string, noWa
 	return nil
 }
 
-// ConsumeMessages начинает потребление сообщений из очереди
 func (r *RabbitMQService) ConsumeMessages(queueName, consumer string, autoAck, exclusive, noLocal, noWait bool, args amqp091.Table) (<-chan amqp091.Delivery, error) {
 	if !r.isConnected || r.channel == nil {
 		return nil, amqp091.ErrClosed
@@ -227,4 +215,8 @@ func (r *RabbitMQService) ConsumeMessages(queueName, consumer string, autoAck, e
 
 	r.log.Info("Started consuming messages", logger.F("queue", queueName))
 	return msgs, nil
+}
+
+func (r *RabbitMQService) SetDB(db *pgxpool.Pool) {
+	r.db = db
 }

@@ -96,9 +96,16 @@ func (l *Logger) Debug(message string, fields ...Field) {
 }
 
 func (l *Logger) Error(message string, err error, fields ...Field) {
-	allFields := append([]Field{F("error", map[string]string{
-		"msg": err.Error(),
-	})}, fields...)
+	var allFields []Field
+	if err != nil {
+		allFields = append([]Field{F("error", map[string]string{
+			"msg": err.Error(),
+		})}, fields...)
+	} else {
+		allFields = append([]Field{F("error", map[string]string{
+			"msg": "unknown error",
+		})}, fields...)
+	}
 	l.logJSON("ERROR", message, allFields...) // Было "Error", должно быть "ERROR"
 }
 

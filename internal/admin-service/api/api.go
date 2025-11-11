@@ -35,7 +35,7 @@ func (h *AdminApi) respond(w http.ResponseWriter, r *http.Request, data interfac
 }
 
 func (h *AdminApi) errorResponse(w http.ResponseWriter, r *http.Request, err error, status int) {
-	h.log.Error("API error", err, logger.F("status", status))
+	h.log.Error("API error", err, logger.F("status", status), logger.F("path", r.URL.Path))
 	h.respond(w, r, map[string]string{"error": err.Error()}, status)
 }
 
@@ -45,6 +45,40 @@ type RegisterDriverRequest struct {
 	LicenseNumber string                   `json:"license_number"`
 	VehicleType   models.VehicleType       `json:"vehicle_type"`
 	VehicleAttrs  models.VehicleAttributes `json:"vehicle_attrs"`
+}
+
+// RegisterPassengerRequest represents passenger registration request
+type RegisterPassengerRequest struct {
+	Email     string `json:"email" validate:"required,email"`
+	Password  string `json:"password" validate:"required,min=6"`
+	FirstName string `json:"first_name" validate:"required"`
+	LastName  string `json:"last_name" validate:"required"`
+	Phone     string `json:"phone"`
+}
+
+// RegisterPassengerResponse represents passenger registration response
+type RegisterPassengerResponse struct {
+	PassengerID string `json:"passenger_id"`
+	Email       string `json:"email"`
+	FirstName   string `json:"first_name"`
+	LastName    string `json:"last_name"`
+	Status      string `json:"status"`
+	Message     string `json:"message"`
+}
+
+// LoginPassengerRequest represents passenger login request
+type LoginPassengerRequest struct {
+	Email    string `json:"email" validate:"required,email"`
+	Password string `json:"password" validate:"required"`
+}
+
+// LoginPassengerResponse represents passenger login response
+type LoginPassengerResponse struct {
+	Token       string `json:"token"`
+	UserID      string `json:"user_id"`
+	PassengerID string `json:"passenger_id"`
+	Email       string `json:"email"`
+	ExpiresIn   int    `json:"expires_in"`
 }
 
 // RegisterDriverHandler handles driver registration through admin service
@@ -213,4 +247,95 @@ func (h *AdminApi) GetActiveRidesHandler(w http.ResponseWriter, r *http.Request)
 	}
 
 	h.respond(w, r, activeRides, http.StatusOK)
+}
+
+// RegisterPassengerHandler handles passenger registration
+func (h *AdminApi) RegisterPassengerHandler(w http.ResponseWriter, r *http.Request) {
+	h.log.Info("RegisterPassengerHandler called", logger.F("method", r.Method), logger.F("path", r.URL.Path))
+
+	var req RegisterPassengerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.errorResponse(w, r, fmt.Errorf("invalid JSON: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Валидация
+	if req.Email == "" {
+		h.errorResponse(w, r, fmt.Errorf("email is required"), http.StatusBadRequest)
+		return
+	}
+	if req.Password == "" || len(req.Password) < 6 {
+		h.errorResponse(w, r, fmt.Errorf("password must be at least 6 characters"), http.StatusBadRequest)
+		return
+	}
+	if req.FirstName == "" {
+		h.errorResponse(w, r, fmt.Errorf("first_name is required"), http.StatusBadRequest)
+		return
+	}
+	if req.LastName == "" {
+		h.errorResponse(w, r, fmt.Errorf("last_name is required"), http.StatusBadRequest)
+		return
+	}
+
+	// Создаем пассажира через сервис
+	user, err := h.service.RegisterPassenger(r.Context(), req.Email, req.Password, req.FirstName, req.LastName, req.Phone)
+	if err != nil {
+		h.log.Error("Failed to register passenger", err, logger.F("email", req.Email))
+		if strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "duplicate") {
+			h.errorResponse(w, r, fmt.Errorf("passenger with this email already exists"), http.StatusConflict)
+		} else {
+			h.errorResponse(w, r, fmt.Errorf("failed to register passenger"), http.StatusInternalServerError)
+		}
+		return
+	}
+
+	response := RegisterPassengerResponse{
+		PassengerID: user.ID,
+		Email:       user.Email,
+		FirstName:   req.FirstName,
+		LastName:    req.LastName,
+		Status:      string(user.Status),
+		Message:     "Passenger successfully registered",
+	}
+
+	h.respond(w, r, response, http.StatusCreated)
+}
+
+// LoginPassengerHandler handles passenger login
+func (h *AdminApi) LoginPassengerHandler(w http.ResponseWriter, r *http.Request) {
+	h.log.Info("LoginPassengerHandler called", logger.F("method", r.Method), logger.F("path", r.URL.Path))
+
+	var req LoginPassengerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.errorResponse(w, r, fmt.Errorf("invalid JSON: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Валидация
+	if req.Email == "" {
+		h.errorResponse(w, r, fmt.Errorf("email is required"), http.StatusBadRequest)
+		return
+	}
+	if req.Password == "" {
+		h.errorResponse(w, r, fmt.Errorf("password is required"), http.StatusBadRequest)
+		return
+	}
+
+	// Аутентификация через сервис
+	user, token, err := h.service.AuthenticatePassenger(r.Context(), req.Email, req.Password)
+	if err != nil {
+		h.log.Error("Failed to authenticate passenger", err, logger.F("email", req.Email))
+		h.errorResponse(w, r, fmt.Errorf("invalid email or password"), http.StatusUnauthorized)
+		return
+	}
+
+	response := LoginPassengerResponse{
+		Token:       token,
+		UserID:      user.ID,
+		PassengerID: user.ID, // В системе passenger_id = user_id для пассажиров
+		Email:       user.Email,
+		ExpiresIn:   86400, // 24 часа
+	}
+
+	h.respond(w, r, response, http.StatusOK)
 }

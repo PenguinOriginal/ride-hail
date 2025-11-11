@@ -18,6 +18,8 @@ type AdminRepositoryInterface interface {
 	GetDriverDistribution(ctx context.Context) (map[string]int, error)
 	GetLocationHotspots(ctx context.Context, limit int) ([]LocationHotspot, error)
 	GetActiveRides(ctx context.Context, limit, offset int) ([]ActiveRide, int, error)
+	CreateUser(ctx context.Context, user *models.User) error
+	GetUserByEmail(ctx context.Context, email string) (*models.User, error)
 }
 
 // Импортируем типы из service пакета
@@ -505,4 +507,60 @@ func (r *AdminRepository) GetActiveRides(ctx context.Context, limit, offset int)
 	}
 
 	return rides, totalCount, nil
+}
+
+// CreateUser creates a new user in the database
+func (r *AdminRepository) CreateUser(ctx context.Context, user *models.User) error {
+	r.log.Info("Creating new user", logger.F("email", user.Email))
+
+	query := `
+		INSERT INTO users (email, role, status, password_hash, attrs)
+		VALUES ($1, $2, $3, $4, $5) RETURNING id
+	`
+
+	err := r.db.Pool.QueryRow(ctx, query,
+		user.Email,
+		string(user.Role),
+		string(user.Status),
+		user.PasswordHash,
+		user.Attrs,
+	).Scan(&user.ID)
+
+	if err != nil {
+		r.log.Error("Failed to create user", err, logger.F("email", user.Email))
+		return fmt.Errorf("failed to create user: %w", err)
+	}
+
+	r.log.Info("User created successfully", logger.F("user_id", user.ID))
+	return nil
+}
+
+// GetUserByEmail retrieves user by email
+func (r *AdminRepository) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
+	r.log.Info("Getting user by email", logger.F("email", email))
+
+	query := `
+		SELECT id, created_at, updated_at, email, role, status, password_hash, attrs
+		FROM users
+		WHERE email = $1
+	`
+
+	user := &models.User{}
+	err := r.db.Pool.QueryRow(ctx, query, email).Scan(
+		&user.ID,
+		&user.CreatedAt,
+		&user.UpdatedAt,
+		&user.Email,
+		&user.Role,
+		&user.Status,
+		&user.PasswordHash,
+		&user.Attrs,
+	)
+
+	if err != nil {
+		r.log.Error("Failed to get user by email", err, logger.F("email", email))
+		return nil, fmt.Errorf("user not found: %w", err)
+	}
+
+	return user, nil
 }

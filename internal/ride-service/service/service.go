@@ -2,8 +2,10 @@ package service
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
+	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
 	"ride-hail/internal/ride-service/utils"
 )
@@ -20,25 +22,65 @@ type MessagePublisher interface {
 	PublishRideStatus(ride *models.Ride) error
 }
 
+type WebSocketHub interface {
+	SendToClient(clientID string, message interface{}) error
+}
+
 type RideService struct {
 	repo      RideRepository
 	publisher MessagePublisher
+	wsHub     WebSocketHub
+	log       *logger.Logger
 }
 
-func NewRideService(repo RideRepository, publisher MessagePublisher) *RideService {
+func NewRideService(repo RideRepository, publisher MessagePublisher, wsHub WebSocketHub, log *logger.Logger) *RideService {
 	return &RideService{
 		repo:      repo,
 		publisher: publisher,
+		wsHub:     wsHub,
+		log:       log.WithAction("ride_service"),
 	}
 }
 
 func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) {
-	// Calculate estimated fare
-	fare := s.calculateFare(req)
+	// Validate coordinates
+	if err := validateCoordinates(req.PickupLatitude, req.PickupLongitude); err != nil {
+		s.log.Error("Invalid pickup coordinates", err,
+			logger.F("passenger_id", req.PassengerID))
+		return nil, fmt.Errorf("invalid pickup coordinates: %w", err)
+	}
+
+	if err := validateCoordinates(req.DestinationLatitude, req.DestinationLongitude); err != nil {
+		s.log.Error("Invalid destination coordinates", err,
+			logger.F("passenger_id", req.PassengerID))
+		return nil, fmt.Errorf("invalid destination coordinates: %w", err)
+	}
+
+	// Validate addresses
+	if strings.TrimSpace(req.PickupAddress) == "" {
+		return nil, fmt.Errorf("pickup address cannot be empty")
+	}
+
+	if strings.TrimSpace(req.DestinationAddress) == "" {
+		return nil, fmt.Errorf("destination address cannot be empty")
+	}
+
+	// Validate ride_type
+	if req.RideType != "ECONOMY" && req.RideType != "PREMIUM" && req.RideType != "XL" {
+		return nil, fmt.Errorf("invalid ride_type: must be ECONOMY, PREMIUM, or XL")
+	}
+
+	// Calculate fare
+	distance := calculateDistance(
+		req.PickupLatitude, req.PickupLongitude,
+		req.DestinationLatitude, req.DestinationLongitude,
+	)
+	duration := estimateDuration(distance)
+	fare := s.calculateFare(req.RideType, distance, duration)
 
 	now := time.Now()
 
-	// Create pickup coordinate (ride-specific, not current location)
+	// Create pickup coordinate
 	pickupCoord := &models.Coordinate{
 		ID:         utils.GenerateID(),
 		CreatedAt:  now,
@@ -48,10 +90,10 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 		Address:    req.PickupAddress,
 		Latitude:   req.PickupLatitude,
 		Longitude:  req.PickupLongitude,
-		IsCurrent:  false, // This is ride-specific coordinate, not current location
+		IsCurrent:  false,
 	}
 
-	// Create destination coordinate (ride-specific, not current location)
+	// Create destination coordinate
 	destCoord := &models.Coordinate{
 		ID:         utils.GenerateID(),
 		CreatedAt:  now,
@@ -61,21 +103,25 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 		Address:    req.DestinationAddress,
 		Latitude:   req.DestinationLatitude,
 		Longitude:  req.DestinationLongitude,
-		IsCurrent:  false, // This is ride-specific coordinate, not current location
+		IsCurrent:  false,
 	}
+
 	// Insert coordinates into database
 	if err := s.repo.CreateCoordinate(pickupCoord); err != nil {
+		s.log.Error("Failed to create pickup coordinate", err)
 		return nil, fmt.Errorf("failed to create pickup coordinate: %w", err)
 	}
 	if err := s.repo.CreateCoordinate(destCoord); err != nil {
+		s.log.Error("Failed to create destination coordinate", err)
 		return nil, fmt.Errorf("failed to create destination coordinate: %w", err)
 	}
 
+	rideID := utils.GenerateID()
 	ride := &models.Ride{
-		ID:                      utils.GenerateID(),
+		ID:                      rideID,
 		CreatedAt:               now,
 		UpdatedAt:               now,
-		RideNumber:              fmt.Sprintf("RIDE_%s_%03d", now.Format("20060102"), 1), // TODO: implement sequence
+		RideNumber:              fmt.Sprintf("RIDE_%s_%03d", now.Format("20060102"), now.Unix()%1000),
 		PassengerID:             req.PassengerID,
 		Status:                  models.RideStatusRequested,
 		VehicleType:             models.VehicleType(req.RideType),
@@ -88,11 +134,18 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 
 	// Save to database
 	if err := s.repo.CreateRide(ride); err != nil {
+		s.log.Error("Failed to create ride", err, logger.F("ride_id", rideID))
 		return nil, fmt.Errorf("failed to create ride: %w", err)
 	}
 
+	s.log.Info("Ride created successfully",
+		logger.F("ride_id", rideID),
+		logger.F("ride_number", ride.RideNumber),
+		logger.F("passenger_id", req.PassengerID))
+
 	// Publish to message queue
 	if err := s.publisher.PublishRideRequest(ride); err != nil {
+		s.log.Error("Failed to publish ride request", err, logger.F("ride_id", rideID))
 		return nil, fmt.Errorf("failed to publish ride request: %w", err)
 	}
 
@@ -102,11 +155,16 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 func (s *RideService) CancelRide(rideID string, reason string) error {
 	ride, err := s.repo.GetRide(rideID)
 	if err != nil {
+		s.log.Error("Failed to get ride for cancellation", err, logger.F("ride_id", rideID))
 		return fmt.Errorf("failed to get ride: %w", err)
 	}
 
 	if ride.Status == models.RideStatusCompleted {
 		return fmt.Errorf("cannot cancel completed ride")
+	}
+
+	if ride.Status == models.RideStatusCancelled {
+		return fmt.Errorf("ride is already cancelled")
 	}
 
 	now := time.Now()
@@ -116,12 +174,27 @@ func (s *RideService) CancelRide(rideID string, reason string) error {
 	ride.UpdatedAt = now
 
 	if err := s.repo.UpdateRide(ride); err != nil {
+		s.log.Error("Failed to update ride status to cancelled", err, logger.F("ride_id", rideID))
 		return fmt.Errorf("failed to update ride: %w", err)
 	}
 
+	s.log.Info("Ride cancelled successfully",
+		logger.F("ride_id", rideID),
+		logger.F("reason", reason))
+
+	// Publish status update
 	if err := s.publisher.PublishRideStatus(ride); err != nil {
+		s.log.Error("Failed to publish ride cancellation", err, logger.F("ride_id", rideID))
 		return fmt.Errorf("failed to publish ride status: %w", err)
 	}
+
+	// Notify passenger via WebSocket
+	s.notifyPassenger(ride.PassengerID, "ride_status_update", map[string]interface{}{
+		"ride_id": rideID,
+		"status":  "CANCELLED",
+		"message": "Ride has been cancelled",
+		"reason":  reason,
+	})
 
 	return nil
 }
@@ -130,11 +203,104 @@ func (s *RideService) GetRideStatus(rideID string) (*models.Ride, error) {
 	return s.repo.GetRide(rideID)
 }
 
-func (s *RideService) calculateFare(req *models.RideRequest) float64 {
-	// Base rates
+// HandleDriverResponse processes driver acceptance/rejection
+func (s *RideService) HandleDriverResponse(rideID string, driverID string, accepted bool) error {
+	ride, err := s.repo.GetRide(rideID)
+	if err != nil {
+		s.log.Error("Failed to get ride for driver response", err,
+			logger.F("ride_id", rideID),
+			logger.F("driver_id", driverID))
+		return fmt.Errorf("failed to get ride: %w", err)
+	}
+
+	if ride.Status != models.RideStatusRequested {
+		s.log.Info("Driver response ignored - ride no longer in REQUESTED state",
+			logger.F("ride_id", rideID),
+			logger.F("driver_id", driverID),
+			logger.F("current_status", ride.Status))
+		return nil
+	}
+
+	if !accepted {
+		s.log.Info("Driver rejected ride offer",
+			logger.F("ride_id", rideID),
+			logger.F("driver_id", driverID))
+		return nil
+	}
+
+	// Update ride with matched driver
+	now := time.Now()
+	ride.Status = models.RideStatusMatched
+	ride.DriverID = &driverID
+	ride.MatchedAt = &now
+	ride.UpdatedAt = now
+
+	if err := s.repo.UpdateRide(ride); err != nil {
+		s.log.Error("Failed to update ride with matched driver", err,
+			logger.F("ride_id", rideID),
+			logger.F("driver_id", driverID))
+		return fmt.Errorf("failed to update ride: %w", err)
+	}
+
+	s.log.Info("Driver matched to ride successfully",
+		logger.F("ride_id", rideID),
+		logger.F("driver_id", driverID))
+
+	// Publish status update
+	if err := s.publisher.PublishRideStatus(ride); err != nil {
+		s.log.Error("Failed to publish ride match status", err, logger.F("ride_id", rideID))
+	}
+
+	// Notify passenger via WebSocket
+	s.notifyPassenger(ride.PassengerID, "ride_status_update", map[string]interface{}{
+		"ride_id": rideID,
+		"status":  "MATCHED",
+		"driver_info": map[string]interface{}{
+			"driver_id": driverID,
+		},
+		"message": "Driver has been matched to your ride",
+	})
+
+	return nil
+}
+
+// HandleLocationUpdate processes location updates from drivers
+func (s *RideService) HandleLocationUpdate(rideID, driverID string, lat, lng float64) error {
+	// Notify passenger via WebSocket
+	s.notifyPassenger("", "driver_location_update", map[string]interface{}{
+		"ride_id": rideID,
+		"driver_location": map[string]float64{
+			"lat": lat,
+			"lng": lng,
+		},
+	})
+	return nil
+}
+
+func (s *RideService) notifyPassenger(passengerID, msgType string, data map[string]interface{}) {
+	if s.wsHub == nil {
+		return
+	}
+
+	msg := map[string]interface{}{
+		"type":      msgType,
+		"timestamp": time.Now().Format(time.RFC3339),
+	}
+	for k, v := range data {
+		msg[k] = v
+	}
+
+	if err := s.wsHub.SendToClient(passengerID, msg); err != nil {
+		s.log.Error("Failed to send WebSocket message to passenger", err,
+			logger.F("passenger_id", passengerID),
+			logger.F("message_type", msgType))
+	}
+}
+
+func (s *RideService) calculateFare(rideType string, distance float64, durationMin int) float64 {
 	var baseFare, ratePerKm, ratePerMin float64
 
-	switch req.RideType {
+	switch rideType {
 	case "ECONOMY":
 		baseFare = 500
 		ratePerKm = 100
@@ -149,23 +315,39 @@ func (s *RideService) calculateFare(req *models.RideRequest) float64 {
 		ratePerMin = 75
 	}
 
-	// Calculate distance and duration (simplified)
-	distance := calculateDistance(
-		req.PickupLatitude, req.PickupLongitude,
-		req.DestinationLatitude, req.DestinationLongitude,
-	)
-	estimatedMinutes := estimateDuration(distance)
-
-	fare := baseFare + (distance * ratePerKm) + (float64(estimatedMinutes) * ratePerMin)
+	fare := baseFare + (distance * ratePerKm) + (float64(durationMin) * ratePerMin)
 	return fare
 }
 
 func calculateDistance(lat1, lon1, lat2, lon2 float64) float64 {
-	// TODO: Implement proper distance calculation using Haversine formula
-	return 5.0 // Simplified return for now
+	// Haversine formula
+	const R = 6371 // Earth radius in kilometers
+
+	lat1Rad := lat1 * 3.14159265359 / 180
+	lat2Rad := lat2 * 3.14159265359 / 180
+	deltaLat := (lat2 - lat1) * 3.14159265359 / 180
+	deltaLon := (lon2 - lon1) * 3.14159265359 / 180
+
+	a := 0.5 - 0.5*((deltaLat*0.5)*2-1) +
+		((lat1Rad*0.5)*2-1)*((lat2Rad*0.5)*2-1)*
+			(0.5-0.5*((deltaLon*0.5)*2-1))
+
+	return 2 * R * (1 - 2*a)
 }
 
 func estimateDuration(distanceKm float64) int {
-	// Simplified duration estimation: 3 minutes per kilometer
-	return int(distanceKm * 3)
+	// Estimate: 30 km/h average speed
+	return int(distanceKm * 2)
+}
+
+func validateCoordinates(lat, lng float64) error {
+	if lat < -90 || lat > 90 {
+		return fmt.Errorf("latitude must be between -90 and 90, got %f", lat)
+	}
+
+	if lng < -180 || lng > 180 {
+		return fmt.Errorf("longitude must be between -180 and 180, got %f", lng)
+	}
+
+	return nil
 }
