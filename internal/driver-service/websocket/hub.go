@@ -133,7 +133,7 @@ func (h *Hub) SendToDriver(driverID string, message interface{}) error {
 	select {
 	case conn.Send <- data:
 		return nil
-	case <-time.After(5 * time.Second):
+	case <-time.After(20 * time.Second):
 		return fmt.Errorf("timeout sending message to driver %s", driverID)
 	}
 
@@ -173,7 +173,7 @@ func (c *DriverConnection) readPump() {
 	}
 }
 
-func (c *DriverConnection)handleMessage(message []byte){
+func (c *DriverConnection) handleMessage(message []byte) {
 	var wsMsg models.WebSocketMessage
 
 	if err := json.Unmarshal(message, &wsMsg); err != nil {

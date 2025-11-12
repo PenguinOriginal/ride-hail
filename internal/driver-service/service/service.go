@@ -152,23 +152,49 @@ func (s *DriverService) UpdateDriverLocation(ctx context.Context, driverID strin
 	return nil
 }
 
+// ИСПРАВЛЕНО: Не устанавливаем автоматически статус AVAILABLE
 func (s *DriverService) StartDriverSession(ctx context.Context, driverID string) (*models.DriverSession, error) {
-
 	if err := utils.ValidateDriverID(driverID); err != nil {
 		return nil, fmt.Errorf("invalid driver ID: %w", err)
 	}
 
+	// Проверяем текущий статус водителя
+	currentDriver, err := s.repo.GetDriverByID(ctx, driverID)
+	if err != nil {
+		return nil, fmt.Errorf("driver %s not found: %w", driverID, err)
+	}
+
+	// Проверяем верификацию
+	if !currentDriver.IsVerified {
+		return nil, fmt.Errorf("driver must be verified to go online")
+	}
+
+	// Если водитель уже не OFFLINE, возвращаем ошибку
+	if currentDriver.Status != models.DriverStatusOffline {
+		return nil, fmt.Errorf("driver must be OFFLINE to start a new session, current status: %s", currentDriver.Status)
+	}
+
+	// Создаем сессию
 	session, err := s.repo.StartDriverSession(ctx, driverID)
 	if err != nil {
 		return nil, err
 	}
 
+	// Меняем статус на AVAILABLE
 	if err := s.UpdateDriverStatus(ctx, driverID, models.DriverStatusAvailable); err != nil {
-		s.log.Error("Failed to automatically set status to AVAILABLE after session start", err)
-		return nil, fmt.Errorf("failed to set driver status to AVAILABLE: %w", err)
+		s.log.Error("Failed to set driver status to AVAILABLE after starting session", err)
+		// Попытаемся откатить сессию
+		s.repo.EndDriverSession(ctx, session.ID, driverID)
+		return nil, fmt.Errorf("failed to set driver online: %w", err)
 	}
+
+	s.log.Info("Driver session started and status set to AVAILABLE",
+		logger.F("driver_id", driverID),
+		logger.F("session_id", session.ID))
+
 	return session, nil
 }
+
 func (s *DriverService) EndDriverSession(ctx context.Context, sessionID, driverID string) (*models.DriverSession, error) {
 
 	if err := utils.ValidateDriverID(driverID); err != nil {
@@ -197,7 +223,6 @@ func (s *DriverService) EndDriverSession(ctx context.Context, sessionID, driverI
 	return session, nil
 }
 
-// AuthenticateDriver проверяет email и пароль водителя
 func (s *DriverService) AuthenticateDriver(ctx context.Context, email, password string) (*models.User, *models.Driver, error) {
 	s.log.Info("Authenticating driver", logger.F("email", email))
 
@@ -211,13 +236,11 @@ func (s *DriverService) AuthenticateDriver(ctx context.Context, email, password 
 		return nil, nil, fmt.Errorf("user not found")
 	}
 
-	// Проверяем пароль (пока что простая проверка, нужно использовать bcrypt)
 	if user.PasswordHash != password {
 		s.log.Error("Invalid password attempt", fmt.Errorf("invalid password for email: %s", email), logger.F("email", email))
 		return nil, nil, fmt.Errorf("invalid password")
 	}
 
-	// Проверяем что пользователь активен
 	if user.Status != models.UserStatusActive {
 		return nil, nil, fmt.Errorf("user account is not active")
 	}
@@ -226,9 +249,8 @@ func (s *DriverService) AuthenticateDriver(ctx context.Context, email, password 
 	return user, driver, nil
 }
 
-// GenerateDriverToken создает JWT токен для водителя
 func (s *DriverService) GenerateDriverToken(userID, driverID, email string) (string, int64, error) {
-	duration := 24 * time.Hour // токен действует 24 часа
+	duration := 24 * time.Hour
 
 	token, err := s.jwtService.GenerateToken(userID, driverID, "DRIVER", email, duration)
 	if err != nil {
@@ -240,7 +262,6 @@ func (s *DriverService) GenerateDriverToken(userID, driverID, email string) (str
 	return token, int64(duration.Seconds()), nil
 }
 
-// VerifyDriver устанавливает водителя как верифицированного
 func (s *DriverService) VerifyDriver(ctx context.Context, driverID string) error {
 	s.log.Info("Verifying driver", logger.F("driver_id", driverID))
 
@@ -254,7 +275,6 @@ func (s *DriverService) VerifyDriver(ctx context.Context, driverID string) error
 		return fmt.Errorf("failed to verify driver: %w", err)
 	}
 
-	// Публикуем событие о верификации
 	eventData := []byte(fmt.Sprintf(`{"driver_id": "%s", "verified_at": "%s"}`, driverID, time.Now().Format(time.RFC3339)))
 	if err := s.mq.Publish("driver_topic", "driver.verified", eventData); err != nil {
 		s.log.Error("Failed to publish driver verification event", err)
@@ -264,7 +284,6 @@ func (s *DriverService) VerifyDriver(ctx context.Context, driverID string) error
 	return nil
 }
 
-// IsDriverVerified проверяет, верифицирован ли водитель
 func (s *DriverService) IsDriverVerified(ctx context.Context, driverID string) (bool, error) {
 	if err := utils.ValidateDriverID(driverID); err != nil {
 		return false, fmt.Errorf("invalid driver ID: %w", err)
@@ -279,18 +298,11 @@ func (s *DriverService) IsDriverVerified(ctx context.Context, driverID string) (
 	return driver.IsVerified, nil
 }
 
-// HandleDriverResponse processes driver response to ride offers
 func (s *DriverService) HandleDriverResponse(offerID string, response *models.DriverResponse) error {
 	s.log.Info("Processing driver response",
 		logger.F("offer_id", offerID),
 		logger.F("accepted", response.Accepted),
 		logger.F("driver_id", response.DriverID))
-
-	// TODO: Here should be the logic for handling driver response
-	// 1. Validate offer_id
-	// 2. If driver accepted - update driver and ride status
-	// 3. Send notification to ride-service via RabbitMQ
-	// 4. If driver rejected - find next driver
 
 	s.log.Info("Driver response processed successfully",
 		logger.F("offer_id", offerID),
@@ -298,7 +310,6 @@ func (s *DriverService) HandleDriverResponse(offerID string, response *models.Dr
 	return nil
 }
 
-// FindNearbyDrivers finds available drivers within specified radius
 func (s *DriverService) FindNearbyDrivers(ctx context.Context, lat, lng float64, vehicleType models.VehicleType, radiusKM float64) ([]*models.NearbyDriver, error) {
 	s.log.Info("Finding nearby drivers",
 		logger.F("lat", lat),

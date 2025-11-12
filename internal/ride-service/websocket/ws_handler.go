@@ -5,8 +5,19 @@ import (
 	"net/http"
 	"ride-hail/internal/auth"
 	"ride-hail/internal/logger"
+	"ride-hail/internal/models"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
+
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  1024,
+	WriteBufferSize: 1024,
+	CheckOrigin: func(r *http.Request) bool {
+		return true // TODO: Implement proper origin check in production
+	},
+}
 
 type WSHandler struct {
 	hub        *Hub
@@ -28,7 +39,7 @@ func (h *WSHandler) HandlePassengerConnection(w http.ResponseWriter, r *http.Req
 	token := r.URL.Query().Get("token")
 	if token == "" {
 		h.log.Error("Missing token in WebSocket connection", nil)
-		http.Error(w, "token required", http.StatusUnauthorized)
+		http.Error(w, "token query parameter required", http.StatusUnauthorized)
 		return
 	}
 
@@ -36,7 +47,7 @@ func (h *WSHandler) HandlePassengerConnection(w http.ResponseWriter, r *http.Req
 	claims, err := h.jwtService.ValidateToken(token)
 	if err != nil {
 		h.log.Error("Invalid token in WebSocket connection", err)
-		http.Error(w, "invalid token", http.StatusUnauthorized)
+		http.Error(w, "invalid or expired token", http.StatusUnauthorized)
 		return
 	}
 
@@ -73,11 +84,13 @@ func (h *WSHandler) HandlePassengerConnection(w http.ResponseWriter, r *http.Req
 	client.hub.register <- client
 
 	// Send welcome message
-	welcomeMsg := map[string]interface{}{
-		"type":         "connected",
-		"message":      "Connected to Ride Service",
-		"passenger_id": passengerID,
-		"timestamp":    time.Now(),
+	welcomeMsg := models.WebSocketMessage{
+		Type: models.WSMsgTypeConnected,
+		Data: map[string]interface{}{
+			"message":      "Connected to Ride Service",
+			"passenger_id": passengerID,
+		},
+		Timestamp: time.Now(),
 	}
 	data, _ := json.Marshal(welcomeMsg)
 	client.send <- data

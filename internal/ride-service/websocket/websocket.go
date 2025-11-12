@@ -2,8 +2,9 @@ package websocket
 
 import (
 	"encoding/json"
-	"log"
-	"net/http"
+	"fmt"
+	"ride-hail/internal/logger"
+	"ride-hail/internal/models"
 	"sync"
 	"time"
 
@@ -17,19 +18,13 @@ const (
 	maxMessageSize = 512
 )
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	CheckOrigin: func(r *http.Request) bool {
-		return true // TODO: Implement proper origin check
-	},
-}
-
 type Client struct {
-	hub  *Hub
-	conn *websocket.Conn
-	send chan []byte
-	id   string
+	hub      *Hub
+	conn     *websocket.Conn
+	send     chan []byte
+	id       string
+	lastPing time.Time
+	mu       sync.Mutex
 }
 
 type Hub struct {
@@ -38,6 +33,7 @@ type Hub struct {
 	register   chan *Client
 	unregister chan *Client
 	mu         sync.RWMutex
+	log        *logger.Logger
 }
 
 func NewHub() *Hub {
@@ -50,12 +46,18 @@ func NewHub() *Hub {
 }
 
 func (h *Hub) Run() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
 	for {
 		select {
 		case client := <-h.register:
 			h.mu.Lock()
 			h.clients[client.id] = client
 			h.mu.Unlock()
+			if h.log != nil {
+				h.log.Info("Passenger connected via WebSocket", logger.F("passenger_id", client.id))
+			}
 
 		case client := <-h.unregister:
 			h.mu.Lock()
@@ -64,6 +66,9 @@ func (h *Hub) Run() {
 				close(client.send)
 			}
 			h.mu.Unlock()
+			if h.log != nil {
+				h.log.Info("Passenger disconnected from WebSocket", logger.F("passenger_id", client.id))
+			}
 
 		case message := <-h.broadcast:
 			h.mu.RLock()
@@ -76,8 +81,61 @@ func (h *Hub) Run() {
 				}
 			}
 			h.mu.RUnlock()
+
+		case <-ticker.C:
+			h.pingAllClients()
 		}
 	}
+}
+
+func (h *Hub) pingAllClients() {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	pingMsg := models.WebSocketMessage{
+		Type:      models.WSMsgTypePing,
+		Timestamp: time.Now(),
+	}
+	data, _ := json.Marshal(pingMsg)
+
+	for id, client := range h.clients {
+		select {
+		case client.send <- data:
+		default:
+			if h.log != nil {
+				h.log.Debug("Failed to send ping to passenger", logger.F("passenger_id", id))
+			}
+		}
+	}
+}
+
+func (h *Hub) SendToClient(clientID string, message interface{}) error {
+	h.mu.RLock()
+	client, exists := h.clients[clientID]
+	h.mu.RUnlock()
+
+	if !exists {
+		return fmt.Errorf("passenger %s not connected", clientID)
+	}
+
+	data, err := json.Marshal(message)
+	if err != nil {
+		return fmt.Errorf("failed to marshal message: %w", err)
+	}
+
+	select {
+	case client.send <- data:
+		return nil
+	case <-time.After(5 * time.Second):
+		return fmt.Errorf("timeout sending message to passenger %s", clientID)
+	}
+}
+
+func (h *Hub) IsClientConnected(clientID string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	_, ok := h.clients[clientID]
+	return ok
 }
 
 func (c *Client) readPump() {
@@ -90,6 +148,9 @@ func (c *Client) readPump() {
 	c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	c.conn.SetPongHandler(func(string) error {
 		c.conn.SetReadDeadline(time.Now().Add(pongWait))
+		c.mu.Lock()
+		c.lastPing = time.Now()
+		c.mu.Unlock()
 		return nil
 	})
 
@@ -97,28 +158,36 @@ func (c *Client) readPump() {
 		_, message, err := c.conn.ReadMessage()
 		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				log.Printf("error: %v", err)
+				if c.hub.log != nil {
+					c.hub.log.Error("WebSocket unexpected close error", err, logger.F("passenger_id", c.id))
+				}
 			}
 			break
 		}
 
-		// Handle incoming messages (like authentication)
-		var msg map[string]interface{}
-		if err := json.Unmarshal(message, &msg); err != nil {
-			log.Printf("error unmarshaling message: %v", err)
-			continue
-		}
+		c.handleMessage(message)
+	}
+}
 
-		// Handle different message types
-		switch msg["type"] {
-		case "auth":
-			// TODO: Implement token validation
-			token, ok := msg["token"].(string)
-			if !ok {
-				log.Printf("invalid auth message format")
-				continue
-			}
-			_ = token // Use token for authentication
+func (c *Client) handleMessage(message []byte) {
+	var wsMsg models.WebSocketMessage
+	if err := json.Unmarshal(message, &wsMsg); err != nil {
+		if c.hub.log != nil {
+			c.hub.log.Error("Failed to unmarshal WebSocket message", err, logger.F("passenger_id", c.id))
+		}
+		return
+	}
+
+	switch wsMsg.Type {
+	case models.WSMsgTypePong:
+		c.mu.Lock()
+		c.lastPing = time.Now()
+		c.mu.Unlock()
+	default:
+		if c.hub.log != nil {
+			c.hub.log.Debug("Received message from passenger",
+				logger.F("type", wsMsg.Type),
+				logger.F("passenger_id", c.id))
 		}
 	}
 }
@@ -145,6 +214,7 @@ func (c *Client) writePump() {
 			}
 			w.Write(message)
 
+			// Add queued messages to the current websocket message
 			n := len(c.send)
 			for i := 0; i < n; i++ {
 				w.Write([]byte{'\n'})
@@ -164,39 +234,20 @@ func (c *Client) writePump() {
 	}
 }
 
-func (h *Hub) SendToClient(clientID string, message interface{}) error {
-	h.mu.RLock()
-	client, exists := h.clients[clientID]
-	h.mu.RUnlock()
+// Close implements graceful shutdown
+func (h *Hub) Close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 
-	if !exists {
-		return nil // Client not connected
+	for _, client := range h.clients {
+		client.conn.Close()
 	}
 
-	data, err := json.Marshal(message)
-	if err != nil {
-		return err
+	close(h.register)
+	close(h.unregister)
+	close(h.broadcast)
+
+	if h.log != nil {
+		h.log.Info("WebSocket Hub closed")
 	}
-
-	client.send <- data
-	return nil
-}
-
-func ServeWs(hub *Hub, w http.ResponseWriter, r *http.Request, clientID string) {
-	conn, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		log.Println(err)
-		return
-	}
-
-	client := &Client{
-		hub:  hub,
-		conn: conn,
-		send: make(chan []byte, 256),
-		id:   clientID,
-	}
-	client.hub.register <- client
-
-	go client.writePump()
-	go client.readPump()
 }

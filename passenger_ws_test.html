@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Passenger WebSocket Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        .container {
+            border: 1px solid #ddd;
+            padding: 20px;
+            border-radius: 5px;
+        }
+        input, button {
+            padding: 10px;
+            margin: 5px 0;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        .disconnect {
+            background-color: #f44336;
+        }
+        .disconnect:hover {
+            background-color: #da190b;
+        }
+        #messages {
+            border: 1px solid #ddd;
+            padding: 10px;
+            height: 400px;
+            overflow-y: scroll;
+            background-color: #f9f9f9;
+            margin-top: 10px;
+        }
+        .message {
+            padding: 5px;
+            margin: 5px 0;
+            border-left: 3px solid #4CAF50;
+            background-color: white;
+        }
+        .error {
+            border-left-color: #f44336;
+            background-color: #ffebee;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 3px;
+        }
+        .connected {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        .disconnected {
+            background-color: #f8d7da;
+            color: #721c24;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚖 Passenger WebSocket Test</h1>
+        
+        <div id="status" class="status disconnected">Disconnected</div>
+        
+        <div>
+            <label>WebSocket URL:</label>
+            <input type="text" id="wsUrl" value="ws://localhost:3000/ws/passengers" placeholder="ws://localhost:3000/ws/passengers">
+        </div>
+        
+        <div>
+            <label>JWT Token:</label>
+            <input type="text" id="token" placeholder="Paste your JWT token here">
+        </div>
+        
+        <button id="connectBtn" onclick="connect()">Connect</button>
+        <button id="disconnectBtn" onclick="disconnect()" disabled class="disconnect">Disconnect</button>
+        
+        <h3>Messages:</h3>
+        <div id="messages"></div>
+        
+        <h3>Send Test Messages:</h3>
+        <button onclick="requestRide()">Request Ride</button>
+        <button onclick="cancelRide()">Cancel Ride</button>
+    </div>
+
+    <script>
+        let ws = null;
+        let currentRideId = null;
+
+        function addMessage(message, isError = false) {
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message' + (isError ? ' error' : '');
+            
+            const timestamp = new Date().toLocaleTimeString();
+            messageDiv.innerHTML = `<strong>[${timestamp}]</strong> ${message}`;
+            
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            const statusDiv = document.getElementById('status');
+            const connectBtn = document.getElementById('connectBtn');
+            const disconnectBtn = document.getElementById('disconnectBtn');
+            
+            if (connected) {
+                statusDiv.className = 'status connected';
+                statusDiv.textContent = 'Connected ✓';
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+            } else {
+                statusDiv.className = 'status disconnected';
+                statusDiv.textContent = 'Disconnected ✗';
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = true;
+            }
+        }
+
+        function connect() {
+            const wsUrl = document.getElementById('wsUrl').value;
+            const token = document.getElementById('token').value.trim();
+            
+            if (!token) {
+                addMessage('Error: Please enter JWT token', true);
+                return;
+            }
+            
+            // Construct WebSocket URL with token parameter
+            const fullUrl = `${wsUrl}?token=${encodeURIComponent(token)}`;
+            
+            addMessage(`Connecting to ${wsUrl}...`);
+            
+            try {
+                ws = new WebSocket(fullUrl);
+                
+                ws.onopen = function(event) {
+                    addMessage('✓ WebSocket connection opened');
+                    updateStatus(true);
+                };
+                
+                ws.onmessage = function(event) {
+                    addMessage(`← Received: ${event.data}`);
+                    
+                    try {
+                        const data = JSON.parse(event.data);
+                        
+                        // Handle different message types
+                        if (data.type === 'connected') {
+                            addMessage(`✓ Connected as passenger: ${data.passenger_id}`);
+                        } else if (data.type === 'ride_matched') {
+                            currentRideId = data.ride_id;
+                            addMessage(`🚗 Ride matched! Driver: ${data.driver_name || data.driver_id}`);
+                        } else if (data.type === 'ride_status_update') {
+                            addMessage(`📍 Ride status: ${data.status}`);
+                        } else if (data.type === 'driver_location_update') {
+                            addMessage(`📍 Driver location: ${data.latitude}, ${data.longitude}`);
+                        } else if (data.type === 'error') {
+                            addMessage(`❌ Error: ${data.message}`, true);
+                        }
+                    } catch (e) {
+                        // Not JSON, just display as is
+                    }
+                };
+                
+                ws.onerror = function(error) {
+                    addMessage(`❌ WebSocket error: ${error.message || 'Unknown error'}`, true);
+                    console.error('WebSocket error:', error);
+                };
+                
+                ws.onclose = function(event) {
+                    addMessage(`Connection closed: Code=${event.code}, Reason=${event.reason || 'No reason'}`);
+                    updateStatus(false);
+                    ws = null;
+                };
+                
+            } catch (error) {
+                addMessage(`❌ Failed to create WebSocket: ${error.message}`, true);
+                console.error('WebSocket creation error:', error);
+            }
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+                addMessage('Disconnecting...');
+            }
+        }
+
+        function sendMessage(data) {
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                addMessage('❌ Not connected', true);
+                return;
+            }
+            
+            const message = JSON.stringify(data);
+            ws.send(message);
+            addMessage(`→ Sent: ${message}`);
+        }
+
+        function requestRide() {
+            // This would typically be done via HTTP POST /rides
+            // WebSocket is for receiving updates
+            addMessage('ℹ️ To request a ride, use HTTP POST /rides endpoint', false);
+            addMessage('Example: POST http://localhost:3000/rides', false);
+        }
+
+        function cancelRide() {
+            if (!currentRideId) {
+                addMessage('❌ No active ride to cancel', true);
+                return;
+            }
+            
+            sendMessage({
+                type: 'cancel_ride',
+                ride_id: currentRideId
+            });
+        }
+
+        // Auto-connect if token is in URL
+        window.onload = function() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const token = urlParams.get('token');
+            if (token) {
+                document.getElementById('token').value = token;
+                addMessage('Token loaded from URL');
+            }
+        };
+    </script>
+</body>
+</html>

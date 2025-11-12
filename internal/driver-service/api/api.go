@@ -116,10 +116,10 @@ func (h *DriverApi) GoOnlineHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Start driver session (automatically sets status to AVAILABLE)
+	// Start new driver session
 	session, err := h.service.StartDriverSession(r.Context(), driverId)
 	if err != nil {
-		if strings.Contains(err.Error(), "invalid") || strings.Contains(err.Error(), "not found") {
+		if strings.Contains(err.Error(), "invalid") || strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "not verified") {
 			h.errorResponse(w, r, err, http.StatusBadRequest)
 			return
 		}
@@ -130,6 +130,7 @@ func (h *DriverApi) GoOnlineHandler(w http.ResponseWriter, r *http.Request) {
 	h.respond(w, r, map[string]interface{}{
 		"status":     "AVAILABLE",
 		"session_id": session.ID,
+		"started_at": session.StartedAt,
 		"message":    "You are now online and ready to accept rides",
 	}, http.StatusOK)
 }

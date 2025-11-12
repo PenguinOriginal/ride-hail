@@ -130,8 +130,16 @@ func (r *DriverRepository) InsertLocationHistory(ctx context.Context, driverID s
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id
 		`
 
+	// Convert empty string to nil for ride_id (nullable UUID)
+	var rideID interface{}
+	if history.RideID == "" {
+		rideID = nil
+	} else {
+		rideID = history.RideID
+	}
+
 	err := r.db.Pool.QueryRow(ctx, query, history.DriverID, history.Latitude, history.Longitude, history.RecordedAt,
-		history.AccuracyMeters, history.SpeedKMH, history.HeadingDegrees, history.RideID).Scan(&history.ID)
+		history.AccuracyMeters, history.SpeedKMH, history.HeadingDegrees, rideID).Scan(&history.ID)
 	if err != nil {
 		r.log.Error("Failed to insert location history", err, logger.F("driver_id", history.DriverID))
 		return err

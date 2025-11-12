@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Driver WebSocket Test (Fixed)</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background-color: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+        h2 {
+            color: #333;
+            border-bottom: 2px solid #4CAF50;
+            padding-bottom: 10px;
+        }
+        .input-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #555;
+        }
+        input, textarea {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-right: 10px;
+            margin-top: 10px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        .disconnect-btn {
+            background-color: #f44336;
+        }
+        .disconnect-btn:hover {
+            background-color: #da190b;
+        }
+        .status {
+            padding: 10px;
+            border-radius: 4px;
+            margin-bottom: 10px;
+        }
+        .status.connected {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .status.disconnected {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .log-container {
+            background-color: #1e1e1e;
+            color: #d4d4d4;
+            padding: 15px;
+            border-radius: 4px;
+            max-height: 400px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+        }
+        .log-entry {
+            margin-bottom: 8px;
+            padding: 5px;
+            border-left: 3px solid #4CAF50;
+            padding-left: 10px;
+        }
+        .log-entry.error {
+            border-left-color: #f44336;
+            color: #ff6b6b;
+        }
+        .log-entry.sent {
+            border-left-color: #2196F3;
+            color: #64b5f6;
+        }
+        .log-entry.received {
+            border-left-color: #4CAF50;
+            color: #81c784;
+        }
+        .timestamp {
+            color: #888;
+            font-size: 11px;
+        }
+        .offer-card {
+            background-color: #fff3cd;
+            border: 2px solid #ffc107;
+            padding: 15px;
+            border-radius: 8px;
+            margin: 10px 0;
+        }
+        .offer-card h3 {
+            margin-top: 0;
+            color: #856404;
+        }
+        .offer-actions {
+            margin-top: 15px;
+        }
+        .accept-btn {
+            background-color: #28a745;
+        }
+        .decline-btn {
+            background-color: #dc3545;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>🚗 Driver WebSocket Test (FIXED)</h2>
+        
+        <div class="input-group">
+            <label for="wsUrl">WebSocket URL:</label>
+            <input type="text" id="wsUrl" value="ws://localhost:3001/ws/drivers" />
+        </div>
+
+        <div class="input-group">
+            <label for="token">JWT Token:</label>
+            <textarea id="token" rows="4" placeholder="Paste your driver JWT token here"></textarea>
+        </div>
+
+        <div>
+            <button id="connectBtn" onclick="connect()">Connect</button>
+            <button id="disconnectBtn" onclick="disconnect()" disabled class="disconnect-btn">Disconnect</button>
+            <button onclick="clearLog()">Clear Log</button>
+        </div>
+
+        <div id="status" class="status disconnected">
+            Status: Disconnected
+        </div>
+    </div>
+
+    <div id="currentOffers" style="display: none;">
+        <!-- Ride offers will appear here -->
+    </div>
+
+    <div class="container">
+        <h2>📝 Log</h2>
+        <div id="log" class="log-container"></div>
+    </div>
+
+    <script>
+        let ws = null;
+        let currentOffers = new Map();
+
+        function log(message, type = 'info') {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            entry.innerHTML = `<span class="timestamp">[${timestamp}]</span> ${message}`;
+            logDiv.appendChild(entry);
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        function updateStatus(connected) {
+            const statusDiv = document.getElementById('status');
+            const connectBtn = document.getElementById('connectBtn');
+            const disconnectBtn = document.getElementById('disconnectBtn');
+
+            if (connected) {
+                statusDiv.className = 'status connected';
+                statusDiv.textContent = 'Status: Connected ✓';
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+            } else {
+                statusDiv.className = 'status disconnected';
+                statusDiv.textContent = 'Status: Disconnected ✗';
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = true;
+            }
+        }
+
+        function connect() {
+            const url = document.getElementById('wsUrl').value;
+            const token = document.getElementById('token').value.trim();
+
+            if (!token) {
+                alert('Please enter a JWT token');
+                return;
+            }
+
+            log(`Connecting to ${url}...`, 'info');
+            
+            try {
+                ws = new WebSocket(url);
+
+                ws.onopen = function() {
+                    log('✅ WebSocket connection established', 'info');
+                    updateStatus(true);
+
+                    // Send authentication message with correct format
+                    const authMsg = {
+                        type: "auth",
+                        data: {
+                            token: token  // No "Bearer " prefix, just the token
+                        }
+                    };
+
+                    log(`Sending authentication: ${JSON.stringify(authMsg, null, 2)}`, 'sent');
+                    ws.send(JSON.stringify(authMsg));
+                };
+
+                ws.onmessage = function(event) {
+                    const data = JSON.parse(event.data);
+                    log(`⬇️ Received: ${JSON.stringify(data, null, 2)}`, 'received');
+
+                    handleMessage(data);
+                };
+
+                ws.onerror = function(error) {
+                    log(`❌ WebSocket error: ${error}`, 'error');
+                };
+
+                ws.onclose = function() {
+                    log('🔌 WebSocket connection closed', 'info');
+                    updateStatus(false);
+                    ws = null;
+                };
+
+            } catch (error) {
+                log(`❌ Connection error: ${error.message}`, 'error');
+            }
+        }
+
+        function disconnect() {
+            if (ws) {
+                ws.close();
+                log('Disconnecting...', 'info');
+            }
+        }
+
+        function handleMessage(data) {
+            switch (data.type) {
+                case 'connected':
+                    log('✅ Connection acknowledged by server', 'info');
+                    break;
+
+                case 'auth_success':
+                    log(`🎉 Authentication successful! Driver ID: ${data.data.driver_id}`, 'info');
+                    break;
+
+                case 'auth_error':
+                    log(`❌ Authentication failed: ${data.error}`, 'error');
+                    break;
+
+                case 'ride_offer':
+                    handleRideOffer(data.data);
+                    break;
+
+                case 'ping':
+                    // Respond to ping with pong
+                    const pongMsg = { type: 'pong' };
+                    ws.send(JSON.stringify(pongMsg));
+                    log('Sent pong response', 'sent');
+                    break;
+
+                case 'response_received':
+                    log(`✅ Ride response acknowledged: ${JSON.stringify(data.data)}`, 'info');
+                    break;
+
+                case 'error':
+                    log(`❌ Server error: ${data.error}`, 'error');
+                    break;
+
+                default:
+                    log(`Unknown message type: ${data.type}`, 'info');
+            }
+        }
+
+        function handleRideOffer(offer) {
+            log(`🚕 NEW RIDE OFFER: ${offer.offer_id}`, 'info');
+            
+            currentOffers.set(offer.offer_id, offer);
+            displayOffer(offer);
+
+            // Auto-expire offer after timeout
+            const expiresAt = new Date(offer.expires_at);
+            const timeout = expiresAt - new Date();
+            if (timeout > 0) {
+                setTimeout(() => {
+                    removeOffer(offer.offer_id);
+                }, timeout);
+            }
+        }
+
+        function displayOffer(offer) {
+            const offersDiv = document.getElementById('currentOffers');
+            offersDiv.style.display = 'block';
+
+            const offerCard = document.createElement('div');
+            offerCard.className = 'container offer-card';
+            offerCard.id = `offer-${offer.offer_id}`;
+            
+            offerCard.innerHTML = `
+                <h3>🚕 Ride Offer #${offer.ride_number}</h3>
+                <p><strong>Pickup:</strong> ${offer.pickup_location.address}</p>
+                <p><strong>Destination:</strong> ${offer.destination_location.address}</p>
+                <p><strong>Distance to Pickup:</strong> ${offer.distance_to_pickup_km} km</p>
+                <p><strong>Estimated Duration:</strong> ${offer.estimated_ride_duration_minutes} minutes</p>
+                <p><strong>Your Earnings:</strong> ${offer.driver_earnings} ₸</p>
+                <p><strong>Expires:</strong> ${new Date(offer.expires_at).toLocaleTimeString()}</p>
+                <div class="offer-actions">
+                    <button class="accept-btn" onclick="respondToOffer('${offer.offer_id}', '${offer.ride_id}', true)">
+                        ✅ Accept Ride
+                    </button>
+                    <button class="decline-btn" onclick="respondToOffer('${offer.offer_id}', '${offer.ride_id}', false)">
+                        ❌ Decline Ride
+                    </button>
+                </div>
+            `;
+
+            offersDiv.appendChild(offerCard);
+        }
+
+        function respondToOffer(offerId, rideId, accepted) {
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                log('❌ WebSocket not connected', 'error');
+                return;
+            }
+
+            const response = {
+                type: "ride_response",
+                data: {
+                    offer_id: offerId,
+                    ride_id: rideId,
+                    accepted: accepted,
+                    current_location: {
+                        latitude: 43.238949,
+                        longitude: 76.889709
+                    }
+                }
+            };
+
+            log(`Sending ride response: ${JSON.stringify(response, null, 2)}`, 'sent');
+            ws.send(JSON.stringify(response));
+
+            removeOffer(offerId);
+        }
+
+        function removeOffer(offerId) {
+            const offerCard = document.getElementById(`offer-${offerId}`);
+            if (offerCard) {
+                offerCard.remove();
+            }
+            currentOffers.delete(offerId);
+
+            if (currentOffers.size === 0) {
+                document.getElementById('currentOffers').style.display = 'none';
+            }
+        }
+
+        function clearLog() {
+            document.getElementById('log').innerHTML = '';
+        }
+
+        // Auto-fill token from localStorage if available
+        window.onload = function() {
+            const savedToken = localStorage.getItem('driverToken');
+            if (savedToken) {
+                document.getElementById('token').value = savedToken;
+            }
+        };
+
+        // Save token to localStorage when connecting
+        document.getElementById('token').addEventListener('change', function() {
+            localStorage.setItem('driverToken', this.value);
+        });
+    </script>
+</body>
+</html>
