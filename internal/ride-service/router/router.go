@@ -3,10 +3,11 @@ package router
 import (
 	"net/http"
 	"ride-hail/internal/ride-service/api"
+	"ride-hail/internal/ride-service/websocket"
 )
 
 // NewRouter creates a new router with all API handlers
-func NewRouter(rideAPI *api.RideAPI) http.Handler {
+func NewRouter(rideAPI *api.RideAPI, wsHandler *websocket.WSHandler) http.Handler {
 	mux := http.NewServeMux()
 
 	// Health check endpoint
@@ -15,6 +16,9 @@ func NewRouter(rideAPI *api.RideAPI) http.Handler {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(`{"status": "ok", "service": "ride-service"}`))
 	})
+
+	// WebSocket endpoint for passengers
+	mux.HandleFunc("GET /ws/passengers", wsHandler.HandlePassengerConnection)
 
 	// Ride service endpoints
 	mux.Handle("/rides", rideAPI)  // POST /rides - create ride

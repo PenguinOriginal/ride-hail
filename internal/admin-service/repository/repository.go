@@ -14,6 +14,7 @@ type AdminRepositoryInterface interface {
 	GetDriverByID(ctx context.Context, driverID string) (*models.Driver, error)
 	GetAllDrivers(ctx context.Context) ([]*models.Driver, error)
 	GetUserByDriverID(ctx context.Context, driverID string) (*models.User, error)
+	GetDriverByUserID(ctx context.Context, userID string) (*models.Driver, error)
 	GetSystemStatistics(ctx context.Context) (*SystemMetrics, error)
 	GetDriverDistribution(ctx context.Context) (map[string]int, error)
 	GetLocationHotspots(ctx context.Context, limit int) ([]LocationHotspot, error)
@@ -254,6 +255,36 @@ func (r *AdminRepository) GetUserByDriverID(ctx context.Context, driverID string
 	return &user, nil
 }
 
+// GetDriverByUserID retrieves driver by user ID
+func (r *AdminRepository) GetDriverByUserID(ctx context.Context, userID string) (*models.Driver, error) {
+	query := `
+		SELECT id, created_at, updated_at, license_number, vehicle_type, vehicle_attrs, 
+			   rating, total_rides, total_earnings, status, is_verified
+		FROM drivers 
+		WHERE id = $1`
+
+	var driver models.Driver
+	err := r.db.Pool.QueryRow(ctx, query, userID).Scan(
+		&driver.ID,
+		&driver.CreatedAt,
+		&driver.UpdatedAt,
+		&driver.LicenseNumber,
+		&driver.VehicleType,
+		&driver.VehicleAttrs,
+		&driver.Rating,
+		&driver.TotalRides,
+		&driver.TotalEarnings,
+		&driver.Status,
+		&driver.IsVerified,
+	)
+	if err != nil {
+		r.log.Error("Failed to get driver by user ID", err, logger.F("user_id", userID))
+		return nil, fmt.Errorf("driver with user ID %s not found: %w", userID, err)
+	}
+
+	return &driver, nil
+}
+
 func (r *AdminRepository) GetSystemStatistics(ctx context.Context) (*SystemMetrics, error) {
 	r.log.Info("Getting system statistics")
 
@@ -396,12 +427,9 @@ func (r *AdminRepository) GetLocationHotspots(ctx context.Context, limit int) ([
 		return nil, fmt.Errorf("error iterating hotspots: %w", err)
 	}
 
-	// Если нет данных, возвращаем примеры
+	// Если нет данных, возвращаем пустой массив
 	if len(hotspots) == 0 {
-		hotspots = []LocationHotspot{
-			{Location: "Almaty Airport", ActiveRides: 0, WaitingDrivers: 0},
-			{Location: "Mega Alma-Ata", ActiveRides: 0, WaitingDrivers: 0},
-		}
+		return []LocationHotspot{}, nil
 	}
 
 	return hotspots, nil
@@ -428,26 +456,40 @@ func (r *AdminRepository) GetActiveRides(ctx context.Context, limit, offset int)
 		return []ActiveRide{}, 0, nil
 	}
 
-	// Get active rides with proper coordinate joins
+	// Get active rides with proper coordinate joins and PostGIS distance calculations
 	query := `
 	SELECT 
 		r.id as ride_id,
-		r.ride_number as ride_number,
+		r.ride_number,
 		r.status,
 		r.passenger_id,
 		COALESCE(r.driver_id::text, '') as driver_id,
 		COALESCE(pc.address, '') as pickup_address,
 		COALESCE(dc.address, '') as destination_address,
 		COALESCE(r.started_at, r.created_at) as started_at,
-		COALESCE(r.created_at + INTERVAL '15 minutes') as estimated_completion,
+		COALESCE(r.created_at + INTERVAL '15 minutes', NOW() + INTERVAL '15 minutes') as estimated_completion,
 		COALESCE(drc.latitude, pc.latitude) as current_lat,
 		COALESCE(drc.longitude, pc.longitude) as current_lng,
-		2.3 as distance_completed_km, -- placeholder
-		2.9 as distance_remaining_km  -- placeholder
+		COALESCE(
+			ST_Distance(
+				pc.geom::geography,
+				drc.geom::geography
+			) / 1000.0,
+			0
+		) as distance_completed_km,
+		COALESCE(
+			ST_Distance(
+				drc.geom::geography,
+				dc.geom::geography
+			) / 1000.0,
+			0
+		) as distance_remaining_km
 	FROM rides r
 	LEFT JOIN coordinates pc ON pc.id = r.pickup_coordinate_id
 	LEFT JOIN coordinates dc ON dc.id = r.destination_coordinate_id
-	LEFT JOIN coordinates drc ON drc.entity_id = r.driver_id AND drc.entity_type = 'driver' AND drc.is_current = true
+	LEFT JOIN coordinates drc ON drc.entity_id = r.driver_id 
+		AND drc.entity_type = 'driver' 
+		AND drc.is_current = true
 	WHERE r.status IN ('REQUESTED', 'MATCHED', 'EN_ROUTE', 'IN_PROGRESS')
 	ORDER BY r.created_at DESC
 	LIMIT $1 OFFSET $2;`

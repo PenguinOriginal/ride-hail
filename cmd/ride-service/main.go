@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"ride-hail/internal/auth"
 	"ride-hail/internal/config"
 	"ride-hail/internal/database"
 	"ride-hail/internal/logger"
@@ -115,8 +116,14 @@ func main() {
 	// API handlers
 	handlers := api.NewRideAPI(svc)
 
-	// Router with WebSocket
-	r := router.NewRouter(handlers, hub)
+	// JWT Service for WebSocket authentication
+	jwtService := auth.NewJWTService(cfg.JWTSecret)
+
+	// WebSocket Handler
+	wsHandler := websocket.NewWSHandler(hub, jwtService, log)
+
+	// Router
+	r := router.NewRouter(handlers, wsHandler)
 
 	// HTTP server
 	server := &http.Server{

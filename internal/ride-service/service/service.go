@@ -2,12 +2,14 @@ package service
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
 	"ride-hail/internal/ride-service/utils"
+	"ride-hail/internal/shared/validation"
 )
 
 type RideRepository interface {
@@ -43,40 +45,64 @@ func NewRideService(repo RideRepository, publisher MessagePublisher, wsHub WebSo
 }
 
 func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) {
+	// Support both new and legacy request formats
+	var pickupLat, pickupLng, destLat, destLng float64
+	var pickupAddr, destAddr, vehicleType string
+
+	// Check if new format is used
+	if req.PickupLocation.Latitude != 0 && req.PickupLocation.Longitude != 0 {
+		pickupLat = req.PickupLocation.Latitude
+		pickupLng = req.PickupLocation.Longitude
+		pickupAddr = req.PickupLocation.Address
+		destLat = req.Destination.Latitude
+		destLng = req.Destination.Longitude
+		destAddr = req.Destination.Address
+		vehicleType = req.VehicleType
+	} else {
+		// Legacy format
+		pickupLat = req.PickupLatitude
+		pickupLng = req.PickupLongitude
+		pickupAddr = req.PickupAddress
+		destLat = req.DestinationLatitude
+		destLng = req.DestinationLongitude
+		destAddr = req.DestinationAddress
+		vehicleType = req.RideType
+		if vehicleType == "" {
+			vehicleType = req.VehicleType
+		}
+	}
+
 	// Validate coordinates
-	if err := validateCoordinates(req.PickupLatitude, req.PickupLongitude); err != nil {
+	if err := validation.ValidateCoordinates(pickupLat, pickupLng); err != nil {
 		s.log.Error("Invalid pickup coordinates", err,
 			logger.F("passenger_id", req.PassengerID))
 		return nil, fmt.Errorf("invalid pickup coordinates: %w", err)
 	}
 
-	if err := validateCoordinates(req.DestinationLatitude, req.DestinationLongitude); err != nil {
+	if err := validation.ValidateCoordinates(destLat, destLng); err != nil {
 		s.log.Error("Invalid destination coordinates", err,
 			logger.F("passenger_id", req.PassengerID))
 		return nil, fmt.Errorf("invalid destination coordinates: %w", err)
 	}
 
 	// Validate addresses
-	if strings.TrimSpace(req.PickupAddress) == "" {
+	if strings.TrimSpace(pickupAddr) == "" {
 		return nil, fmt.Errorf("pickup address cannot be empty")
 	}
 
-	if strings.TrimSpace(req.DestinationAddress) == "" {
+	if strings.TrimSpace(destAddr) == "" {
 		return nil, fmt.Errorf("destination address cannot be empty")
 	}
 
-	// Validate ride_type
-	if req.RideType != "ECONOMY" && req.RideType != "PREMIUM" && req.RideType != "XL" {
-		return nil, fmt.Errorf("invalid ride_type: must be ECONOMY, PREMIUM, or XL")
+	// Validate vehicle_type
+	if vehicleType != "ECONOMY" && vehicleType != "PREMIUM" && vehicleType != "XL" {
+		return nil, fmt.Errorf("invalid vehicle_type: must be ECONOMY, PREMIUM, or XL")
 	}
 
 	// Calculate fare
-	distance := calculateDistance(
-		req.PickupLatitude, req.PickupLongitude,
-		req.DestinationLatitude, req.DestinationLongitude,
-	)
+	distance := calculateDistance(pickupLat, pickupLng, destLat, destLng)
 	duration := estimateDuration(distance)
-	fare := s.calculateFare(req.RideType, distance, duration)
+	fare := s.calculateFare(vehicleType, distance, duration)
 
 	now := time.Now()
 
@@ -87,9 +113,9 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 		UpdatedAt:  now,
 		EntityType: "passenger",
 		EntityID:   req.PassengerID,
-		Address:    req.PickupAddress,
-		Latitude:   req.PickupLatitude,
-		Longitude:  req.PickupLongitude,
+		Address:    pickupAddr,
+		Latitude:   pickupLat,
+		Longitude:  pickupLng,
 		IsCurrent:  false,
 	}
 
@@ -100,9 +126,9 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 		UpdatedAt:  now,
 		EntityType: "passenger",
 		EntityID:   req.PassengerID,
-		Address:    req.DestinationAddress,
-		Latitude:   req.DestinationLatitude,
-		Longitude:  req.DestinationLongitude,
+		Address:    destAddr,
+		Latitude:   destLat,
+		Longitude:  destLng,
 		IsCurrent:  false,
 	}
 
@@ -124,7 +150,7 @@ func (s *RideService) CreateRide(req *models.RideRequest) (*models.Ride, error) 
 		RideNumber:              fmt.Sprintf("RIDE_%s_%03d", now.Format("20060102"), now.Unix()%1000),
 		PassengerID:             req.PassengerID,
 		Status:                  models.RideStatusRequested,
-		VehicleType:             models.VehicleType(req.RideType),
+		VehicleType:             models.VehicleType(vehicleType),
 		Priority:                1,
 		RequestedAt:             now,
 		EstimatedFare:           fare,
@@ -222,9 +248,17 @@ func (s *RideService) HandleDriverResponse(rideID string, driverID string, accep
 	}
 
 	if !accepted {
-		s.log.Info("Driver rejected ride offer",
+		s.log.Info("Driver rejected ride offer, finding another driver",
 			logger.F("ride_id", rideID),
 			logger.F("driver_id", driverID))
+
+		// Повторно опубликовать ride request для поиска другого водителя
+		if err := s.publisher.PublishRideRequest(ride); err != nil {
+			s.log.Error("Failed to re-publish ride request after rejection", err,
+				logger.F("ride_id", rideID))
+			return fmt.Errorf("failed to re-publish ride request: %w", err)
+		}
+
 		return nil
 	}
 
@@ -320,34 +354,25 @@ func (s *RideService) calculateFare(rideType string, distance float64, durationM
 }
 
 func calculateDistance(lat1, lon1, lat2, lon2 float64) float64 {
+	const R = 6371.0 // Радиус Земли в км
+
+	// Преобразование в радианы
+	lat1Rad := lat1 * math.Pi / 180
+	lat2Rad := lat2 * math.Pi / 180
+	deltaLat := (lat2 - lat1) * math.Pi / 180
+	deltaLon := (lon2 - lon1) * math.Pi / 180
+
 	// Haversine formula
-	const R = 6371 // Earth radius in kilometers
+	a := math.Sin(deltaLat/2)*math.Sin(deltaLat/2) +
+		math.Cos(lat1Rad)*math.Cos(lat2Rad)*
+			math.Sin(deltaLon/2)*math.Sin(deltaLon/2)
 
-	lat1Rad := lat1 * 3.14159265359 / 180
-	lat2Rad := lat2 * 3.14159265359 / 180
-	deltaLat := (lat2 - lat1) * 3.14159265359 / 180
-	deltaLon := (lon2 - lon1) * 3.14159265359 / 180
+	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 
-	a := 0.5 - 0.5*((deltaLat*0.5)*2-1) +
-		((lat1Rad*0.5)*2-1)*((lat2Rad*0.5)*2-1)*
-			(0.5-0.5*((deltaLon*0.5)*2-1))
-
-	return 2 * R * (1 - 2*a)
+	return R * c
 }
 
 func estimateDuration(distanceKm float64) int {
 	// Estimate: 30 km/h average speed
 	return int(distanceKm * 2)
-}
-
-func validateCoordinates(lat, lng float64) error {
-	if lat < -90 || lat > 90 {
-		return fmt.Errorf("latitude must be between -90 and 90, got %f", lat)
-	}
-
-	if lng < -180 || lng > 180 {
-		return fmt.Errorf("longitude must be between -180 and 180, got %f", lng)
-	}
-
-	return nil
 }

@@ -21,6 +21,7 @@ type AdminServiceInterface interface {
 	GetActiveRides(ctx context.Context, limit, offset int) (*ActiveRidesResponse, error)
 	RegisterPassenger(ctx context.Context, email, password, firstName, lastName, phone string) (*models.User, error)
 	AuthenticatePassenger(ctx context.Context, email, password string) (*models.User, string, error)
+	AuthenticateDriver(ctx context.Context, email, password string) (*models.User, *models.Driver, string, int64, error)
 }
 
 type SystemOverview struct {
@@ -315,4 +316,46 @@ func (s *AdminService) AuthenticatePassenger(ctx context.Context, email, passwor
 
 	s.log.Info("Passenger authenticated successfully", logger.F("user_id", user.ID))
 	return user, token, nil
+}
+
+// AuthenticateDriver authenticates a driver and returns user, driver, token, and expires time
+func (s *AdminService) AuthenticateDriver(ctx context.Context, email, password string) (*models.User, *models.Driver, string, int64, error) {
+	s.log.Info("Authenticating driver", logger.F("email", email))
+
+	// Получаем пользователя по email
+	user, err := s.repo.GetUserByEmail(ctx, email)
+	if err != nil {
+		s.log.Error("Failed to find user", err, logger.F("email", email))
+		return nil, nil, "", 0, fmt.Errorf("invalid credentials")
+	}
+
+	// Проверяем, что это водитель
+	if user.Role != models.UserRoleDriver {
+		s.log.Error("User is not a driver", fmt.Errorf("wrong role: %s", user.Role), logger.F("email", email))
+		return nil, nil, "", 0, fmt.Errorf("invalid credentials")
+	}
+
+	// Проверяем пароль
+	if !utils.CheckPassword(password, user.PasswordHash) {
+		s.log.Error("Invalid password", fmt.Errorf("password mismatch"), logger.F("email", email))
+		return nil, nil, "", 0, fmt.Errorf("invalid credentials")
+	}
+
+	// Получаем информацию о водителе
+	driver, err := s.repo.GetDriverByUserID(ctx, user.ID)
+	if err != nil {
+		s.log.Error("Failed to get driver info", err, logger.F("user_id", user.ID))
+		return nil, nil, "", 0, fmt.Errorf("failed to retrieve driver information")
+	}
+
+	// Создаем JWT токен (24 часа)
+	expiresIn := int64(24 * 60 * 60) // 24 hours in seconds
+	token, err := s.jwtService.GenerateToken(user.ID, driver.ID, string(user.Role), user.Email, time.Duration(expiresIn)*time.Second)
+	if err != nil {
+		s.log.Error("Failed to generate token", err, logger.F("user_id", user.ID))
+		return nil, nil, "", 0, fmt.Errorf("failed to generate token: %w", err)
+	}
+
+	s.log.Info("Driver authenticated successfully", logger.F("user_id", user.ID), logger.F("driver_id", driver.ID))
+	return user, driver, token, expiresIn, nil
 }

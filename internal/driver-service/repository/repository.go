@@ -141,11 +141,11 @@ func (r *DriverRepository) InsertLocationHistory(ctx context.Context, driverID s
 
 func (r *DriverRepository) FindNearbyDrivers(ctx context.Context, lat, lng float64, vehicleType models.VehicleType, radiusKM float64) ([]*models.NearbyDriver, error) {
 	query := `
-		SELECT d.id, d.license_number, d.vehicle_type, c.latitude, c.longitude, 
+SELECT d.id, d.license_number, d.vehicle_type, c.latitude, c.longitude, 
        d.status, d.is_verified, d.rating,
        ST_Distance(
          c.geom::geography,
-         ST_MakePoint($2, $1)::geography
+         ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography
        ) / 1000 as distance_km
 FROM drivers d
 INNER JOIN coordinates c ON c.entity_id = d.id 
@@ -156,14 +156,18 @@ WHERE d.status = $4
   AND d.is_verified = true
   AND ST_DWithin(
         c.geom::geography,
-        ST_MakePoint($2, $1)::geography,
+        ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography,
         $5 * 1000
       )
 ORDER BY distance_km ASC, d.rating DESC
-LIMIT 10;
-	`
+LIMIT 10;`
 
-	rows, err := r.db.Pool.Query(ctx, query, vehicleType, lng, lat, models.DriverStatusAvailable, radiusKM)
+	rows, err := r.db.Pool.Query(ctx, query,
+		lat,                          // $1
+		lng,                          // $2
+		vehicleType,                  // $3
+		models.DriverStatusAvailable, // $4
+		radiusKM)                     // $5
 	if err != nil {
 		r.log.Error("Failed to find nearby drivers", err)
 		return nil, err

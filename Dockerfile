@@ -1,4 +1,4 @@
-FROM golang:1.24 as builder
+FROM golang:1.24-alpine as builder
 
 WORKDIR /app
 
@@ -8,7 +8,15 @@ ENV SERVICE_NAME=${SERVICE_NAME}
 
 # Копируем и проверяем зависимости
 COPY go.mod go.sum ./
-RUN go mod download && go mod verify
+
+# Настройка Go для работы без прокси и с verbose выводом
+ENV GOPROXY=https://proxy.golang.org,direct
+ENV GOSUMDB=sum.golang.org
+ENV GO111MODULE=on
+
+# Скачивание зависимостей с подробным выводом
+RUN go mod download -x || (echo "Failed to download modules" && cat go.mod && exit 1)
+RUN go mod verify || (echo "Failed to verify modules" && exit 1)
 
 # Копируем исходный код
 COPY . .

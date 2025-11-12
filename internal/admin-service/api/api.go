@@ -81,6 +81,22 @@ type LoginPassengerResponse struct {
 	ExpiresIn   int    `json:"expires_in"`
 }
 
+// LoginDriverRequest represents driver login request
+type LoginDriverRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+// LoginDriverResponse represents driver login response
+type LoginDriverResponse struct {
+	Token     string `json:"token"`
+	UserID    string `json:"user_id"`
+	DriverID  string `json:"driver_id,omitempty"`
+	Role      string `json:"role"`
+	Email     string `json:"email"`
+	ExpiresIn int64  `json:"expires_in"`
+}
+
 // RegisterDriverHandler handles driver registration through admin service
 func (h *AdminApi) RegisterDriverHandler(w http.ResponseWriter, r *http.Request) {
 	var req RegisterDriverRequest
@@ -335,6 +351,51 @@ func (h *AdminApi) LoginPassengerHandler(w http.ResponseWriter, r *http.Request)
 		PassengerID: user.ID, // В системе passenger_id = user_id для пассажиров
 		Email:       user.Email,
 		ExpiresIn:   86400, // 24 часа
+	}
+
+	h.respond(w, r, response, http.StatusOK)
+}
+
+// LoginDriverHandler handles driver login and JWT token generation
+func (h *AdminApi) LoginDriverHandler(w http.ResponseWriter, r *http.Request) {
+	h.log.Info("LoginDriverHandler called", logger.F("method", r.Method), logger.F("path", r.URL.Path))
+
+	var req LoginDriverRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.errorResponse(w, r, fmt.Errorf("invalid JSON: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Валидация email
+	if err := utils.ValidateEmail(req.Email); err != nil {
+		h.errorResponse(w, r, err, http.StatusBadRequest)
+		return
+	}
+
+	if req.Password == "" {
+		h.errorResponse(w, r, fmt.Errorf("password is required"), http.StatusBadRequest)
+		return
+	}
+
+	// Аутентификация водителя через сервис
+	user, driver, token, expiresIn, err := h.service.AuthenticateDriver(r.Context(), req.Email, req.Password)
+	if err != nil {
+		h.log.Error("Failed to authenticate driver", err, logger.F("email", req.Email))
+		if strings.Contains(err.Error(), "invalid") || strings.Contains(err.Error(), "not found") {
+			h.errorResponse(w, r, fmt.Errorf("invalid email or password"), http.StatusUnauthorized)
+		} else {
+			h.errorResponse(w, r, err, http.StatusInternalServerError)
+		}
+		return
+	}
+
+	response := LoginDriverResponse{
+		Token:     token,
+		UserID:    user.ID,
+		DriverID:  driver.ID,
+		Role:      string(user.Role),
+		Email:     user.Email,
+		ExpiresIn: expiresIn,
 	}
 
 	h.respond(w, r, response, http.StatusOK)

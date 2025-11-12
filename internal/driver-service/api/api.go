@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	service "ride-hail/internal/driver-service/service"
-	utils "ride-hail/internal/driver-service/utils"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
 	"strings"
@@ -264,66 +263,6 @@ func (h *DriverApi) CompleteRideHandler(w http.ResponseWriter, r *http.Request) 
 		"driver_earnings": driverEarnings,
 		"message":         "Ride completed successfully",
 	}, http.StatusOK)
-}
-
-// LoginRequest структура для входа в систему
-type LoginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-}
-
-// LoginResponse структура ответа после успешного входа
-type LoginResponse struct {
-	Token     string `json:"token"`
-	UserID    string `json:"user_id"`
-	DriverID  string `json:"driver_id,omitempty"`
-	Role      string `json:"role"`
-	Email     string `json:"email"`
-	ExpiresIn int64  `json:"expires_in"`
-}
-
-// LoginHandler обрабатывает вход в систему и выдает JWT токен
-func (h *DriverApi) LoginHandler(w http.ResponseWriter, r *http.Request) {
-	var req LoginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.errorResponse(w, r, err, http.StatusBadRequest)
-		return
-	}
-
-	if err := utils.ValidateEmail(req.Email); err != nil {
-		h.errorResponse(w, r, err, http.StatusBadRequest)
-		return
-	}
-
-	// Здесь должна быть проверка пароля из базы данных
-	// Пока что упрощенная версия - нужно будет добавить методы в service/repository
-	user, driver, err := h.service.AuthenticateDriver(r.Context(), req.Email, req.Password)
-	if err != nil {
-		if strings.Contains(err.Error(), "invalid") || strings.Contains(err.Error(), "not found") {
-			h.errorResponse(w, r, fmt.Errorf("invalid email or password"), http.StatusUnauthorized)
-			return
-		}
-		h.errorResponse(w, r, err, http.StatusInternalServerError)
-		return
-	}
-
-	// Генерируем JWT токен
-	tokenString, expiresIn, err := h.service.GenerateDriverToken(user.ID, driver.ID, user.Email)
-	if err != nil {
-		h.errorResponse(w, r, fmt.Errorf("failed to generate token"), http.StatusInternalServerError)
-		return
-	}
-
-	response := LoginResponse{
-		Token:     tokenString,
-		UserID:    user.ID,
-		DriverID:  driver.ID,
-		Role:      string(user.Role),
-		Email:     user.Email,
-		ExpiresIn: expiresIn,
-	}
-
-	h.respond(w, r, response, http.StatusOK)
 }
 
 // RideOfferResponse represents response to a ride offer

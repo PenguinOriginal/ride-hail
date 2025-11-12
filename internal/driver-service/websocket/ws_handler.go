@@ -264,7 +264,7 @@ func (h *WSHandler) handleRideResponse(c *DriverConnection, msg models.WebSocket
 		h.sendError(c, "Invalid response data format")
 		return
 	}
-
+	
 	var rideResponse models.RideResponse
 	if err := json.Unmarshal(responseData, &rideResponse); err != nil {
 		h.log.Error("Failed to unmarshal ride response", err)

@@ -2,11 +2,10 @@ package utils
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 )
 
-// GenerateID generates a random ID similar to UUID v4
+// GenerateID generates a random ID in UUID v4 format
 func GenerateID() string {
 	b := make([]byte, 16)
 	_, err := rand.Read(b)
@@ -18,5 +17,7 @@ func GenerateID() string {
 	b[6] = (b[6] & 0x0f) | 0x40 // Version 4
 	b[8] = (b[8] & 0x3f) | 0x80 // Variant 2
 
-	return hex.EncodeToString(b)
+	// Format: 8-4-4-4-12 (UUID standard)
+	return fmt.Sprintf("%x-%x-%x-%x-%x",
+		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

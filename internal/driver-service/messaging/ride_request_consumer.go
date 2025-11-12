@@ -26,8 +26,7 @@ type RideRequestConsumer struct {
 	mq            *rabbitmq.RabbitMQService
 	service       driverService.DriverServiceInterface
 	log           *logger.Logger
-	pendingOffers map[string]*PendingOffer // offer_id -> PendingOffer
-	offersMutex   sync.RWMutex
+	pendingOffers sync.Map     // key: offerID (string), value: *PendingOffer - thread-safe map
 	hub           HubInterface // WebSocket hub для отправки сообщений
 }
 
@@ -42,15 +41,8 @@ type PendingOffer struct {
 	RideID       string
 	DriverID     string
 	ExpiresAt    time.Time
-	ResponseChan chan *DriverResponse
+	ResponseChan chan *models.DriverResponse
 	CancelFunc   context.CancelFunc
-}
-
-type DriverResponse struct {
-	DriverID  string
-	Accepted  bool
-	Location  models.LocationData
-	Timestamp time.Time
 }
 
 func NewRideRequestConsumer(
@@ -60,11 +52,11 @@ func NewRideRequestConsumer(
 	log *logger.Logger,
 ) *RideRequestConsumer {
 	return &RideRequestConsumer{
-		mq:            mq,
-		service:       service,
-		hub:           hub,
-		log:           log.WithAction("ride_request_consumer"),
-		pendingOffers: make(map[string]*PendingOffer),
+		mq:      mq,
+		service: service,
+		hub:     hub,
+		log:     log.WithAction("ride_request_consumer"),
+		// pendingOffers инициализируется как sync.Map автоматически (zero value)
 	}
 }
 
@@ -72,13 +64,19 @@ func NewRideRequestConsumer(
 type RideRequest struct {
 	RideID              string             `json:"ride_id"`
 	RideNumber          string             `json:"ride_number"`
-	PickupLocation      models.Coordinate  `json:"pickup_location"`
-	DestinationLocation models.Coordinate  `json:"destination_location"`
+	PickupLocation      LocationData       `json:"pickup_location"`      // ✅
+	DestinationLocation LocationData       `json:"destination_location"` // ✅
 	RideType            models.VehicleType `json:"ride_type"`
 	EstimatedFare       float64            `json:"estimated_fare"`
 	MaxDistanceKM       float64            `json:"max_distance_km"`
 	TimeoutSeconds      int                `json:"timeout_seconds"`
 	CorrelationID       string             `json:"correlation_id"`
+}
+
+type LocationData struct {
+	Lat     float64 `json:"lat"`
+	Lng     float64 `json:"lng"`
+	Address string  `json:"address"`
 }
 
 // StartConsuming запускает потребление сообщений о запросах поездок
@@ -153,8 +151,8 @@ func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte
 
 	nearbyDrivers, err := c.service.FindNearbyDrivers(
 		ctx,
-		request.PickupLocation.Latitude,
-		request.PickupLocation.Longitude,
+		request.PickupLocation.Lat,
+		request.PickupLocation.Lng,
 		request.RideType,
 		radiusKM,
 	)
@@ -233,7 +231,7 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 	request RideRequest,
 	driver *models.NearbyDriver,
 	timeout time.Duration,
-) (bool, *DriverResponse, error) {
+) (bool, *models.DriverResponse, error) {
 	// Создаём уникальный offer_id
 	offerID := generateOfferID(request.RideID)
 
@@ -242,7 +240,7 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 	defer cancel()
 
 	// Создаём канал для ответа
-	responseChan := make(chan *DriverResponse, 1)
+	responseChan := make(chan *models.DriverResponse, 1)
 
 	// Сохраняем pending offer
 	pendingOffer := &PendingOffer{
@@ -254,15 +252,12 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 		CancelFunc:   cancel,
 	}
 
-	c.offersMutex.Lock()
-	c.pendingOffers[offerID] = pendingOffer
-	c.offersMutex.Unlock()
+	// Сохраняем offer в sync.Map
+	c.pendingOffers.Store(offerID, pendingOffer)
 
 	// Удаляем offer после завершения
 	defer func() {
-		c.offersMutex.Lock()
-		delete(c.pendingOffers, offerID)
-		c.offersMutex.Unlock()
+		c.pendingOffers.Delete(offerID)
 	}()
 
 	// Рассчитываем earnings для водителя (80% от fare)
@@ -273,9 +268,8 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 		OfferID:             offerID,
 		RideID:              request.RideID,
 		RideNumber:          request.RideNumber,
-		PickupLocation:      convertCoordinateToLocationData(request.PickupLocation),
-		DestinationLocation: convertCoordinateToLocationData(request.DestinationLocation),
-		EstimatedFare:       request.EstimatedFare,
+		PickupLocation:      convertLocationDataToModelLocationData(request.PickupLocation),
+		DestinationLocation: convertLocationDataToModelLocationData(request.DestinationLocation),
 		DriverEarnings:      driverEarnings,
 		DistanceToPickupKM:  driver.DistanceKM,
 		EstimatedDuration:   15, // TODO: calculate based on distance
@@ -311,13 +305,16 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 }
 
 // HandleDriverResponse обрабатывает ответ водителя (вызывается из WebSocket handler)
-func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *DriverResponse) error {
-	c.offersMutex.RLock()
-	pendingOffer, exists := c.pendingOffers[offerID]
-	c.offersMutex.RUnlock()
-
+func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *models.DriverResponse) error {
+	// Получаем offer из sync.Map
+	value, exists := c.pendingOffers.Load(offerID)
 	if !exists {
 		return fmt.Errorf("offer not found or expired: %s", offerID)
+	}
+
+	pendingOffer, ok := value.(*PendingOffer)
+	if !ok {
+		return fmt.Errorf("invalid offer data for: %s", offerID)
 	}
 
 	// Проверяем, что ответ от правильного водителя
@@ -343,7 +340,7 @@ func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *Dri
 func (c *RideRequestConsumer) publishDriverAccepted(
 	request RideRequest,
 	driver *models.NearbyDriver,
-	response *DriverResponse,
+	response *models.DriverResponse,
 ) error {
 	matchResponse := map[string]interface{}{
 		"ride_id":                   request.RideID,
@@ -351,8 +348,8 @@ func (c *RideRequestConsumer) publishDriverAccepted(
 		"accepted":                  true,
 		"estimated_arrival_minutes": 3, // TODO: calculate based on distance and speed
 		"driver_location": map[string]float64{
-			"lat": response.Location.Latitude,
-			"lng": response.Location.Longitude,
+			"latitude":  response.Location.Latitude,
+			"longitude": response.Location.Longitude,
 		},
 		"driver_info": map[string]interface{}{
 			"name":   "Driver Name", // TODO: get from driver profile
@@ -415,10 +412,10 @@ func (c *RideRequestConsumer) publishNoDriversAvailable(request RideRequest) err
 }
 
 // Helper function
-func convertCoordinateToLocationData(coord models.Coordinate) models.LocationData {
+func convertLocationDataToModelLocationData(coord LocationData) models.LocationData {
 	return models.LocationData{
-		Latitude:  coord.Latitude,
-		Longitude: coord.Longitude,
+		Latitude:  coord.Lat,
+		Longitude: coord.Lng,
 		Address:   coord.Address,
 	}
 }

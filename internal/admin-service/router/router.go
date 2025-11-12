@@ -34,6 +34,9 @@ func (r *Router) SetupRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /admin/passengers/register", r.api.RegisterPassengerHandler)
 	mux.HandleFunc("POST /admin/passengers/login", r.api.LoginPassengerHandler)
 
+	// Driver login (public) - перенесено из driver-service
+	mux.HandleFunc("POST /admin/drivers/login", r.api.LoginDriverHandler)
+
 	// Driver management routes (admin protected)
 	mux.HandleFunc("POST /admin/drivers/register", r.protectedAdminFunc(r.api.RegisterDriverHandler))
 	mux.HandleFunc("PUT /admin/drivers/{driver_id}/verify", r.protectedAdminFunc(r.api.VerifyDriverHandler))

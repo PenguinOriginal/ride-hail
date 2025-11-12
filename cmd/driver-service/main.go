@@ -70,6 +70,20 @@ func main() {
 	hub := driverWS.NewHub(log)
 	go hub.Run()
 	coordinator.AddService("WebSocket Hub", hub)
+	if err := rabbit.DeclareQueue("driver_matching", true, false, false, false, nil); err != nil {
+		log.Error("Failed to declare driver_matching queue", err)
+		os.Exit(1)
+	}
+
+	// Привязка к exchange
+	if err := rabbit.BindQueue("driver_matching", "ride.request.*", "ride_topic", false, nil); err != nil {
+		log.Error("Failed to bind driver_matching queue", err)
+		os.Exit(1)
+	}
+
+	log.Info("Driver matching queue configured",
+		logger.F("exchange", "ride_topic"),
+		logger.F("routing_key", "ride.request.*"))
 
 	// Initialize RabbitMQ consumers with Hub for WebSocket communication
 	rideConsumer := driverMessaging.NewRideRequestConsumer(rabbit, service, hub, log)
@@ -79,8 +93,8 @@ func main() {
 		}
 	}()
 
-	// Initialize WebSocket handler with RideMatchingService
-	wsHandler := driverWS.NewWSHandler(hub, log, jwtService, service)
+	// Initialize WebSocket handler with RideMatchingService (передаем rideConsumer)
+	wsHandler := driverWS.NewWSHandler(hub, log, jwtService, rideConsumer)
 
 	jwtMiddleware := auth.NewJWTMiddleware(jwtService, log)
 	verificationMiddleware := auth.NewVerificationMiddleware(jwtService, service, log)

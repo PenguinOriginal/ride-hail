@@ -240,14 +240,26 @@ type LocationData struct {
 }
 
 type RideRequest struct {
-	PassengerID          string  `json:"passenger_id"`
-	PickupLatitude       float64 `json:"pickup_latitude"`
-	PickupLongitude      float64 `json:"pickup_longitude"`
-	PickupAddress        string  `json:"pickup_address"`
-	DestinationLatitude  float64 `json:"destination_latitude"`
-	DestinationLongitude float64 `json:"destination_longitude"`
-	DestinationAddress   string  `json:"destination_address"`
-	RideType             string  `json:"ride_type"`
+	PassengerID    string        `json:"passenger_id"`
+	PickupLocation LocationInput `json:"pickup_location"`
+	Destination    LocationInput `json:"destination"`
+	VehicleType    string        `json:"vehicle_type"`
+	Notes          string        `json:"notes,omitempty"`
+
+	// Поля для обратной совместимости
+	PickupLatitude       float64 `json:"pickup_latitude,omitempty"`
+	PickupLongitude      float64 `json:"pickup_longitude,omitempty"`
+	PickupAddress        string  `json:"pickup_address,omitempty"`
+	DestinationLatitude  float64 `json:"destination_latitude,omitempty"`
+	DestinationLongitude float64 `json:"destination_longitude,omitempty"`
+	DestinationAddress   string  `json:"destination_address,omitempty"`
+	RideType             string  `json:"ride_type,omitempty"`
+}
+
+type LocationInput struct {
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+	Address   string  `json:"address"`
 }
 
 type RideResponse struct {

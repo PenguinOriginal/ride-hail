@@ -28,7 +28,22 @@ func (r *RideRepository) CreateRide(ride *models.Ride) error {
 	}
 	defer tx.Rollback(ctx)
 
-	// Создаем поездку с новыми ID координат
+	// 1. СНАЧАЛА проверяем, что координаты существуют
+	var pickupExists, destExists bool
+
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM coordinates WHERE id = $1)`,
+		ride.PickupCoordinateID).Scan(&pickupExists)
+	if err != nil || !pickupExists {
+		return fmt.Errorf("pickup coordinate not found: %s", ride.PickupCoordinateID)
+	}
+
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM coordinates WHERE id = $1)`,
+		ride.DestinationCoordinateID).Scan(&destExists)
+	if err != nil || !destExists {
+		return fmt.Errorf("destination coordinate not found: %s", ride.DestinationCoordinateID)
+	}
+
+	// 2. ТЕПЕРЬ создаём ride
 	_, err = tx.Exec(ctx, `
 		INSERT INTO rides (
 			id, ride_number, passenger_id, vehicle_type, status,
@@ -41,7 +56,7 @@ func (r *RideRepository) CreateRide(ride *models.Ride) error {
 		return fmt.Errorf("failed to insert ride: %w", err)
 	}
 
-	// Получаем созданные координаты для события
+	// 3. Получаем координаты для события
 	var pickup, dest models.Coordinate
 	err = tx.QueryRow(ctx, `
 		SELECT latitude, longitude, address FROM coordinates WHERE id = $1`,
