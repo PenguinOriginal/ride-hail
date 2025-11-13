@@ -117,26 +117,34 @@ func (h *Hub) pingAllDrivers() {
 }
 
 func (h *Hub) SendToDriver(driverID string, message interface{}) error {
-	h.mu.RLock()
-	conn, ok := h.drivers[driverID]
-	defer h.mu.RUnlock()
-
-	if !ok {
-		return fmt.Errorf("driver %s not connected", driverID)
-	}
-
+	// Маршалим сообщение ДО получения блокировки
 	data, err := json.Marshal(message)
 	if err != nil {
 		return fmt.Errorf("failed to marshal message: %w", err)
 	}
 
+	h.mu.RLock()
+	conn, ok := h.drivers[driverID]
+	h.mu.RUnlock()
+
+	if !ok {
+		return fmt.Errorf("driver %s not connected", driverID)
+	}
+
+	// Защита от паники при записи в закрытый канал
+	defer func() {
+		if r := recover(); r != nil {
+			h.log.Error("Recovered from panic when sending to driver", 
+				fmt.Errorf("%v", r), logger.F("driver_id", driverID))
+		}
+	}()
+
 	select {
 	case conn.Send <- data:
 		return nil
-	case <-time.After(20 * time.Second):
+	case <-time.After(5 * time.Second):
 		return fmt.Errorf("timeout sending message to driver %s", driverID)
 	}
-
 }
 
 func (h *Hub) IsDriverConnected(driverID string) bool {
@@ -148,7 +156,20 @@ func (h *Hub) IsDriverConnected(driverID string) bool {
 
 func (c *DriverConnection) readPump() {
 	defer func() {
-		c.Hub.unregister <- c
+		// Защита от паники при отправке в закрытый канал
+		if r := recover(); r != nil {
+			c.Hub.log.Error("Recovered from panic in readPump", 
+				fmt.Errorf("%v", r), logger.F("driver_id", c.DriverID))
+		}
+		
+		// Безопасное отключение с таймаутом
+		select {
+		case c.Hub.unregister <- c:
+		case <-time.After(1 * time.Second):
+			c.Hub.log.Error("Failed to unregister driver (hub might be closed)", 
+				nil, logger.F("driver_id", c.DriverID))
+		}
+		
 		c.Conn.Close()
 	}()
 
@@ -185,17 +206,35 @@ func (c *DriverConnection) handleMessage(message []byte) {
 	case "pong":
 		c.mu.Lock()
 		c.LastPing = time.Now()
+		c.mu.Unlock()
+		
 	case "ride_response":
 		var rideResponse models.RideResponse
-		responseData, _ := json.Marshal(wsMsg.Data)
-		if err := json.Unmarshal(responseData, &rideResponse); err != nil {
-			c.Hub.log.Error("Failed to parse ride response", err)
+		responseData, err := json.Marshal(wsMsg.Data)
+		if err != nil {
+			c.Hub.log.Error("Failed to marshal ride response", err, logger.F("driver_id", c.DriverID))
 			return
 		}
+		
+		if err := json.Unmarshal(responseData, &rideResponse); err != nil {
+			c.Hub.log.Error("Failed to parse ride response", err, logger.F("driver_id", c.DriverID))
+			return
+		}
+		
+		// ✅ Валидация обязательных полей
+		if rideResponse.OfferID == "" || rideResponse.RideID == "" {
+			c.Hub.log.Error("Missing required fields in ride response", nil, logger.F("driver_id", c.DriverID))
+			return
+		}
+		
+		// ✅ КРИТИЧНО: DriverID берется из WebSocket соединения, а не из сообщения!
+		// Это предотвращает spoofing атаки
 		c.Hub.log.Info("Driver responded to ride offer",
 			logger.F("driver_id", c.DriverID),
 			logger.F("ride_id", rideResponse.RideID),
+			logger.F("offer_id", rideResponse.OfferID),
 			logger.F("accepted", rideResponse.Accepted))
+			
 	case "location_update":
 		var locationData models.LocationData
 		locData, _ := json.Marshal(wsMsg.Data)

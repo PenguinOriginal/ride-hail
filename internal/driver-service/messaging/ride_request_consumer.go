@@ -109,12 +109,19 @@ func (c *RideRequestConsumer) StartConsuming(ctx context.Context) error {
 		case <-ctx.Done():
 			c.log.Info("Stopping ride request consumer")
 			return nil
-		case msg := <-msgs:
-			// Проверяем, что канал не закрыт
-			if len(msg.Body) == 0 && msg.RoutingKey == "" {
-				c.log.Info("Received empty message, skipping")
+		case msg, ok := <-msgs:
+			// ✅ ИСПРАВЛЕНО: Проверка закрытия канала
+			if !ok {
+				c.log.Error("RabbitMQ message channel closed", nil)
+				return fmt.Errorf("RabbitMQ message channel closed")
+			}
+			
+			// Проверяем, что сообщение не пустое
+			if len(msg.Body) == 0 {
+				c.log.Debug("Received empty message, skipping")
 				continue
 			}
+			
 			if err := c.handleRideRequest(ctx, msg.Body, msg.RoutingKey); err != nil {
 				c.log.Error("Failed to handle ride request", err)
 				msg.Nack(false, false) // Не возвращаем в очередь при ошибке
@@ -239,8 +246,9 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 	offerCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	// Создаём канал для ответа
+	// Создаём канал для ответа с буфером
 	responseChan := make(chan *models.DriverResponse, 1)
+	defer close(responseChan) // ✅ ИСПРАВЛЕНО: Закрываем канал при выходе
 
 	// Сохраняем pending offer
 	pendingOffer := &PendingOffer{

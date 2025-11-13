@@ -57,7 +57,7 @@ func main() {
 	coordinator.AddService("Database", db)
 
 	// RabbitMQ connection
-	rabbit := rabbitmq.NewRabbitMQService(cfg, log)
+	rabbit := rabbitmq.NewRabbitMQService(cfg, log, db.Pool)
 	if err := rabbit.Connect(); err != nil {
 		log.Error("Failed to connect to RabbitMQ. Exiting.", err)
 		rabbit.Close()
@@ -66,8 +66,7 @@ func main() {
 	defer rabbit.Close()
 	coordinator.AddService("RabbitMQ", rabbit)
 
-	// Inject DB pool into RabbitMQ service for coordinate lookups
-	rabbit.SetDB(db.Pool)
+	// No need for SetDB anymore - DB pool passed in constructor
 
 	// Declare queues
 	if err := rabbit.DeclareQueue("driver_responses", true, false, false, false, nil); err != nil {

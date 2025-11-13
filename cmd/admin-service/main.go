@@ -41,7 +41,7 @@ func main() {
 	coordinator.AddService("Database", db)
 
 	// RabbitMQ connection
-	rabbit := rabbitmq.NewRabbitMQService(cfg, log)
+	rabbit := rabbitmq.NewRabbitMQService(cfg, log, db.Pool)
 	if err := rabbit.Connect(); err != nil {
 		log.Error("Failed to connect to RabbitMQ. Exiting.", err)
 		rabbit.Close()

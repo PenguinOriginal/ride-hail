@@ -19,10 +19,11 @@ type RabbitMQService struct {
 	isConnected bool
 }
 
-func NewRabbitMQService(cfg *config.Config, log *logger.Logger) *RabbitMQService {
+func NewRabbitMQService(cfg *config.Config, log *logger.Logger, db *pgxpool.Pool) *RabbitMQService {
 	return &RabbitMQService{
 		cfg: cfg,
 		log: log.WithAction("rabbitmq_service"),
+		db:  db,
 	}
 }
 
