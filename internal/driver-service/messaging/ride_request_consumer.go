@@ -227,7 +227,7 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 	defer cancel()
 
 	responseChan := make(chan *models.DriverResponse, 1)
-	defer close(responseChan)
+	// defer close(responseChan) // ❌ ЭТО СТРОКА ВЫЗЫВАЕТ ПАНИКУ (УДАЛЕНО)
 
 	pendingOffer := &PendingOffer{
 		OfferID:      offerID,
@@ -284,7 +284,7 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 	}
 }
 
-// ✅ ИСПРАВЛЕНО: HandleDriverResponse теперь публичный метод
+// HandleDriverResponse теперь публичный метод
 func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *models.DriverResponse) error {
 	value, exists := c.pendingOffers.Load(offerID)
 	if !exists {
@@ -305,11 +305,20 @@ func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *mod
 		logger.F("driver_id", response.DriverID),
 		logger.F("accepted", response.Accepted))
 
+	// ✅ ИСПРАВЛЕНИЕ: Безопасная отправка в канал
+	// Используем select+default, чтобы не блокироваться и не паниковать,
+	// если канал (теоретически) закрыт.
 	select {
 	case pendingOffer.ResponseChan <- response:
 		return nil
 	default:
-		return fmt.Errorf("failed to send response to channel (channel full)")
+		// Это может случиться, если sendOfferAndWait уже вышел по таймауту,
+		// но HandleDriverResponse успел получить offer до его удаления из sync.Map.
+		// Канал responseChan (буферизованный) может быть еще не закрыт, но уже никто не слушает.
+		c.log.Error("Failed to send response to internal channel",
+			fmt.Errorf("channel full or closed"),
+			logger.F("offer_id", offerID))
+		return fmt.Errorf("failed to send response to channel (timeout or closed)")
 	}
 }
 
@@ -393,4 +402,3 @@ func convertLocationDataToModelLocationData(coord LocationData) models.LocationD
 		Address:   coord.Address,
 	}
 }
-	
