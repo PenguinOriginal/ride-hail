@@ -39,11 +39,36 @@ func NewDB(cfg *config.Config, log *logger.Logger) (*DB, error) {
 	log.Info("Successfully connected and pinged database",
 		logger.F("db_host", cfg.DBHost),
 		logger.F("max_conns", dbConfig.MaxConns))
-	return &DB{
+
+	db := &DB{
 		Pool: pool,
 		Log:  *log.WithAction("database_pool"),
-	}, nil
+	}
+
+	// Автоматический реконнект
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			ctxCheck, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if err := db.Pool.Ping(ctxCheck); err != nil {
+				db.Log.Error("Lost connection to database, attempting reconnect", err)
+				newPool, err := pgxpool.NewWithConfig(context.Background(), dbConfig)
+				if err == nil {
+					db.Pool.Close()
+					db.Pool = newPool
+					db.Log.Info("Database pool reconnected successfully")
+				} else {
+					db.Log.Error("Failed to reconnect database pool", err)
+				}
+			}
+			cancel()
+		}
+	}()
+
+	return db, nil
 }
+
 func (d *DB) Close() {
 	if d.Pool != nil {
 		d.Pool.Close()

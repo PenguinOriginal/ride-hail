@@ -134,7 +134,7 @@ func (h *Hub) SendToDriver(driverID string, message interface{}) error {
 	// Защита от паники при записи в закрытый канал
 	defer func() {
 		if r := recover(); r != nil {
-			h.log.Error("Recovered from panic when sending to driver", 
+			h.log.Error("Recovered from panic when sending to driver",
 				fmt.Errorf("%v", r), logger.F("driver_id", driverID))
 		}
 	}()
@@ -158,18 +158,18 @@ func (c *DriverConnection) readPump() {
 	defer func() {
 		// Защита от паники при отправке в закрытый канал
 		if r := recover(); r != nil {
-			c.Hub.log.Error("Recovered from panic in readPump", 
+			c.Hub.log.Error("Recovered from panic in readPump",
 				fmt.Errorf("%v", r), logger.F("driver_id", c.DriverID))
 		}
-		
+
 		// Безопасное отключение с таймаутом
 		select {
 		case c.Hub.unregister <- c:
 		case <-time.After(1 * time.Second):
-			c.Hub.log.Error("Failed to unregister driver (hub might be closed)", 
+			c.Hub.log.Error("Failed to unregister driver (hub might be closed)",
 				nil, logger.F("driver_id", c.DriverID))
 		}
-		
+
 		c.Conn.Close()
 	}()
 
@@ -207,7 +207,7 @@ func (c *DriverConnection) handleMessage(message []byte) {
 		c.mu.Lock()
 		c.LastPing = time.Now()
 		c.mu.Unlock()
-		
+
 	case "ride_response":
 		var rideResponse models.RideResponse
 		responseData, err := json.Marshal(wsMsg.Data)
@@ -215,18 +215,18 @@ func (c *DriverConnection) handleMessage(message []byte) {
 			c.Hub.log.Error("Failed to marshal ride response", err, logger.F("driver_id", c.DriverID))
 			return
 		}
-		
+
 		if err := json.Unmarshal(responseData, &rideResponse); err != nil {
 			c.Hub.log.Error("Failed to parse ride response", err, logger.F("driver_id", c.DriverID))
 			return
 		}
-		
+
 		// ✅ Валидация обязательных полей
 		if rideResponse.OfferID == "" || rideResponse.RideID == "" {
 			c.Hub.log.Error("Missing required fields in ride response", nil, logger.F("driver_id", c.DriverID))
 			return
 		}
-		
+
 		// ✅ КРИТИЧНО: DriverID берется из WebSocket соединения, а не из сообщения!
 		// Это предотвращает spoofing атаки
 		c.Hub.log.Info("Driver responded to ride offer",
@@ -234,7 +234,7 @@ func (c *DriverConnection) handleMessage(message []byte) {
 			logger.F("ride_id", rideResponse.RideID),
 			logger.F("offer_id", rideResponse.OfferID),
 			logger.F("accepted", rideResponse.Accepted))
-			
+
 	case "location_update":
 		var locationData models.LocationData
 		locData, _ := json.Marshal(wsMsg.Data)

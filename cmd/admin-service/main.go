@@ -56,7 +56,7 @@ func main() {
 
 	// Initialize services
 	repo := adminRepo.NewAdminRepository(db, log)
-	service := adminService.NewAdminService(rabbit, repo, jwtService, log) 
+	service := adminService.NewAdminService(rabbit, repo, jwtService, log)
 
 	// Initialize API and router
 	adminApi := adminAPI.NewAdminApi(service, log)

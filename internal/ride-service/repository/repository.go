@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"ride-hail/internal/models"
 
@@ -191,4 +192,37 @@ func (r *RideRepository) CreateCoordinate(coord *models.Coordinate) error {
 		return fmt.Errorf("failed to create coordinate: %w", err)
 	}
 	return nil
+}
+func (r *RideRepository) GetActiveRideByDriver(driverID string) (*models.Ride, error) {
+	query := `
+		SELECT id, created_at, updated_at, ride_number, passenger_id, driver_id,
+		       vehicle_type, status, priority, requested_at, matched_at, arrived_at,
+		       started_at, completed_at, cancelled_at, cancellation_reason,
+		       estimated_fare, final_fare, pickup_coordinate_id, destination_coordinate_id
+		FROM rides
+		WHERE driver_id = $1
+		  AND status IN ('MATCHED', 'EN_ROUTE', 'ARRIVED', 'IN_PROGRESS')
+		ORDER BY matched_at DESC
+		LIMIT 1
+	`
+
+	var ride models.Ride
+	err := r.db.QueryRow(context.Background(), query, driverID).Scan(
+		&ride.ID, &ride.CreatedAt, &ride.UpdatedAt, &ride.RideNumber,
+		&ride.PassengerID, &ride.DriverID, &ride.VehicleType, &ride.Status,
+		&ride.Priority, &ride.RequestedAt, &ride.MatchedAt, &ride.ArrivedAt,
+		&ride.StartedAt, &ride.CompletedAt, &ride.CancelledAt,
+		&ride.CancellationReason, &ride.EstimatedFare, &ride.FinalFare,
+		&ride.PickupCoordinateID, &ride.DestinationCoordinateID,
+	)
+
+	if err != nil {
+		if err.Error() == "no rows in result set" {
+			return nil, nil
+		}
+		slog.Error("Failed to get active ride by driver")
+		return nil, err
+	}
+
+	return &ride, nil
 }

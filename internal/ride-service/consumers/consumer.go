@@ -1,6 +1,7 @@
 package consumers
 
 import (
+	"context"
 	"encoding/json"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/rabbitmq"
@@ -25,7 +26,19 @@ func NewDriverResponseConsumer(rabbit *rabbitmq.RabbitMQService, service RideSer
 	}
 }
 
-func (c *DriverResponseConsumer) Start() error {
+func (c *DriverResponseConsumer) Start(ctx context.Context) error {
+	// Declare queue if not exists
+	if err := c.rabbit.DeclareQueue("driver_responses", true, false, false, false, nil); err != nil {
+		c.log.Error("Failed to declare driver_responses queue", err)
+		return err
+	}
+
+	// Bind queue to driver_topic exchange
+	if err := c.rabbit.BindQueue("driver_responses", "driver.response.*", "driver_topic", false, nil); err != nil {
+		c.log.Error("Failed to bind driver_responses queue", err)
+		return err
+	}
+
 	msgs, err := c.rabbit.ConsumeMessages("driver_responses", "", false, false, false, false, nil)
 	if err != nil {
 		return err
@@ -33,38 +46,54 @@ func (c *DriverResponseConsumer) Start() error {
 
 	go func() {
 		c.log.Info("Started consuming driver responses")
-		for d := range msgs {
-			var response struct {
-				RideID   string `json:"ride_id"`
-				DriverID string `json:"driver_id"`
-				Accepted bool   `json:"accepted"`
-			}
+		for {
+			select {
+			case <-ctx.Done():
+				c.log.Info("Stopping driver response consumer")
+				return
+			case d, ok := <-msgs:
+				if !ok {
+					c.log.Error("Driver responses channel closed", nil)
+					return
+				}
 
-			if err := json.Unmarshal(d.Body, &response); err != nil {
-				c.log.Error("Failed to unmarshal driver response", err)
-				d.Reject(false)
-				continue
-			}
+				var response struct {
+					RideID     string `json:"ride_id"`
+					DriverID   string `json:"driver_id"`
+					Accepted   bool   `json:"accepted"`
+					DriverInfo struct {
+						Name   string  `json:"name"`
+						Rating float64 `json:"rating"`
+					} `json:"driver_info"`
+					EstimatedArrivalMinutes int `json:"estimated_arrival_minutes"`
+				}
 
-			c.log.Info("Processing driver response",
-				logger.F("ride_id", response.RideID),
-				logger.F("driver_id", response.DriverID),
-				logger.F("accepted", response.Accepted))
+				if err := json.Unmarshal(d.Body, &response); err != nil {
+					c.log.Error("Failed to unmarshal driver response", err)
+					d.Nack(false, false)
+					continue
+				}
 
-			err := c.rideService.HandleDriverResponse(
-				response.RideID,
-				response.DriverID,
-				response.Accepted,
-			)
-			if err != nil {
-				c.log.Error("Failed to handle driver response", err,
+				c.log.Info("Processing driver response",
 					logger.F("ride_id", response.RideID),
-					logger.F("driver_id", response.DriverID))
-				d.Reject(true)
-				continue
-			}
+					logger.F("driver_id", response.DriverID),
+					logger.F("accepted", response.Accepted))
 
-			d.Ack(false)
+				err := c.rideService.HandleDriverResponse(
+					response.RideID,
+					response.DriverID,
+					response.Accepted,
+				)
+				if err != nil {
+					c.log.Error("Failed to handle driver response", err,
+						logger.F("ride_id", response.RideID),
+						logger.F("driver_id", response.DriverID))
+					d.Nack(false, true) // Requeue on error
+					continue
+				}
+
+				d.Ack(false)
+			}
 		}
 	}()
 
@@ -85,7 +114,19 @@ func NewLocationUpdateConsumer(rabbit *rabbitmq.RabbitMQService, service RideSer
 	}
 }
 
-func (c *LocationUpdateConsumer) Start() error {
+func (c *LocationUpdateConsumer) Start(ctx context.Context) error {
+	// Declare queue for location updates
+	if err := c.rabbit.DeclareQueue("location_updates_ride", true, false, false, false, nil); err != nil {
+		c.log.Error("Failed to declare location_updates_ride queue", err)
+		return err
+	}
+
+	// Bind to location_fanout exchange
+	if err := c.rabbit.BindQueue("location_updates_ride", "", "location_fanout", false, nil); err != nil {
+		c.log.Error("Failed to bind location_updates_ride queue", err)
+		return err
+	}
+
 	msgs, err := c.rabbit.ConsumeMessages("location_updates_ride", "", false, false, false, false, nil)
 	if err != nil {
 		return err
@@ -93,35 +134,48 @@ func (c *LocationUpdateConsumer) Start() error {
 
 	go func() {
 		c.log.Info("Started consuming location updates")
-		for d := range msgs {
-			var update struct {
-				DriverID string `json:"driver_id"`
-				RideID   string `json:"ride_id"`
-				Location struct {
-					Lat float64 `json:"lat"`
-					Lng float64 `json:"lng"`
-				} `json:"location"`
-			}
+		for {
+			select {
+			case <-ctx.Done():
+				c.log.Info("Stopping location update consumer")
+				return
+			case d, ok := <-msgs:
+				if !ok {
+					c.log.Error("Location updates channel closed", nil)
+					return
+				}
 
-			if err := json.Unmarshal(d.Body, &update); err != nil {
-				c.log.Error("Failed to unmarshal location update", err)
-				d.Reject(false)
-				continue
-			}
+				var update struct {
+					DriverID string  `json:"driver_id"`
+					RideID   string  `json:"ride_id,omitempty"` // Может отсутствовать
+					Lat      float64 `json:"lat"`
+					Lon      float64 `json:"lon"`
+					SpeedKMH float64 `json:"speed_kmh,omitempty"`
+					Heading  float64 `json:"heading_degrees,omitempty"`
+				}
 
-			err := c.rideService.HandleLocationUpdate(
-				update.RideID,
-				update.DriverID,
-				update.Location.Lat,
-				update.Location.Lng,
-			)
-			if err != nil {
-				c.log.Error("Failed to handle location update", err,
-					logger.F("ride_id", update.RideID),
-					logger.F("driver_id", update.DriverID))
-			}
+				if err := json.Unmarshal(d.Body, &update); err != nil {
+					c.log.Error("Failed to unmarshal location update", err)
+					d.Nack(false, false)
+					continue
+				}
 
-			d.Ack(false)
+				// ВАЖНО: Обрабатываем локацию даже если ride_id не передан
+				// Ride Service сам определит активный ride для этого водителя
+				err := c.rideService.HandleLocationUpdate(
+					update.RideID,
+					update.DriverID,
+					update.Lat,
+					update.Lon,
+				)
+				if err != nil {
+					c.log.Error("Failed to handle location update", err,
+						logger.F("driver_id", update.DriverID))
+					// Не реквеим, т.к. это может быть просто отсутствие активного ride
+				}
+
+				d.Ack(false)
+			}
 		}
 	}()
 

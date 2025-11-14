@@ -39,7 +39,12 @@ func (r *RabbitMQService) Connect() error {
 
 			go r.reconnectMonitor()
 
-			return r.initChannel()
+			if err := r.initChannel(); err != nil {
+				return err
+			}
+			// ✅ Запуск авто-реконнекта
+			r.autoReconnect()
+			return nil
 		}
 		r.log.Error("Failed to connect to RabbitMQ, retrying...", err, logger.F("attempt", i+1))
 		time.Sleep(5 * time.Second)
@@ -110,6 +115,23 @@ func (r *RabbitMQService) reconnectMonitor() {
 		}
 		r.log.Error("RabbitMQ reconnection failed, retrying in 5 seconds...", err)
 	}
+}
+
+func (r *RabbitMQService) autoReconnect() {
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			if r.conn == nil || r.conn.IsClosed() {
+				r.log.Error("RabbitMQ connection lost, attempting reconnect", nil)
+				if err := r.Connect(); err != nil {
+					r.log.Error("RabbitMQ reconnect failed", err)
+				} else {
+					r.log.Info("RabbitMQ reconnected successfully")
+				}
+			}
+		}
+	}()
 }
 
 func (r *RabbitMQService) Publish(exchange, routingKey string, body []byte) error {

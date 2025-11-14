@@ -98,16 +98,16 @@ func main() {
 
 	// Service
 	svc := service.NewRideService(repo, rabbit, hub, log)
-
+	ctx := context.Background()
 	// Start consumers
 	driverConsumer := consumers.NewDriverResponseConsumer(rabbit, svc, log)
-	if err := driverConsumer.Start(); err != nil {
+	if err := driverConsumer.Start(ctx); err != nil {
 		log.Error("Failed to start driver response consumer", err)
 		os.Exit(1)
 	}
 
 	locationConsumer := consumers.NewLocationUpdateConsumer(rabbit, svc, log)
-	if err := locationConsumer.Start(); err != nil {
+	if err := locationConsumer.Start(ctx); err != nil {
 		log.Error("Failed to start location update consumer", err)
 		os.Exit(1)
 	}

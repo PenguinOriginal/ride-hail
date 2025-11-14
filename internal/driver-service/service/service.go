@@ -147,12 +147,11 @@ func (s *DriverService) UpdateDriverLocation(ctx context.Context, driverID strin
 	eventData := []byte(fmt.Sprintf(`{"driver_id": "%s", "lat": %f, "lon": %f}`, driverID, lat, lng))
 	if err := s.mq.Publish("location_fanout", "", eventData); err != nil {
 		s.log.Error("Failed to publish location update event", err)
-
 	}
+	
 	return nil
 }
 
-// ИСПРАВЛЕНО: Не устанавливаем автоматически статус AVAILABLE
 func (s *DriverService) StartDriverSession(ctx context.Context, driverID string) (*models.DriverSession, error) {
 	if err := utils.ValidateDriverID(driverID); err != nil {
 		return nil, fmt.Errorf("invalid driver ID: %w", err)

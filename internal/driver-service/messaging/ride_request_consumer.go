@@ -115,13 +115,13 @@ func (c *RideRequestConsumer) StartConsuming(ctx context.Context) error {
 				c.log.Error("RabbitMQ message channel closed", nil)
 				return fmt.Errorf("RabbitMQ message channel closed")
 			}
-			
+
 			// Проверяем, что сообщение не пустое
 			if len(msg.Body) == 0 {
 				c.log.Debug("Received empty message, skipping")
 				continue
 			}
-			
+
 			if err := c.handleRideRequest(ctx, msg.Body, msg.RoutingKey); err != nil {
 				c.log.Error("Failed to handle ride request", err)
 				msg.Nack(false, false) // Не возвращаем в очередь при ошибке
