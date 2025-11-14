@@ -29,7 +29,6 @@ func (r *RideRepository) CreateRide(ride *models.Ride) error {
 	}
 	defer tx.Rollback(ctx)
 
-	// 1. СНАЧАЛА проверяем, что координаты существуют
 	var pickupExists, destExists bool
 
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM coordinates WHERE id = $1)`,
@@ -44,7 +43,6 @@ func (r *RideRepository) CreateRide(ride *models.Ride) error {
 		return fmt.Errorf("destination coordinate not found: %s", ride.DestinationCoordinateID)
 	}
 
-	// 2. ТЕПЕРЬ создаём ride
 	_, err = tx.Exec(ctx, `
 		INSERT INTO rides (
 			id, ride_number, passenger_id, vehicle_type, status,
@@ -57,7 +55,6 @@ func (r *RideRepository) CreateRide(ride *models.Ride) error {
 		return fmt.Errorf("failed to insert ride: %w", err)
 	}
 
-	// 3. Получаем координаты для события
 	var pickup, dest models.Coordinate
 	err = tx.QueryRow(ctx, `
 		SELECT latitude, longitude, address FROM coordinates WHERE id = $1`,
@@ -75,7 +72,6 @@ func (r *RideRepository) CreateRide(ride *models.Ride) error {
 		return fmt.Errorf("failed to get destination coordinates: %w", err)
 	}
 
-	// Создаем событие поездки
 	_, err = tx.Exec(ctx, `
 		INSERT INTO ride_events (ride_id, event_type, event_data)
 		VALUES ($1, $2, $3)`,
@@ -123,7 +119,6 @@ func (r *RideRepository) UpdateRide(ride *models.Ride) error {
 		return fmt.Errorf("failed to update ride: %w", err)
 	}
 
-	// Insert ride event
 	_, err = tx.Exec(ctx, `
 		INSERT INTO ride_events (ride_id, event_type, event_data)
 		VALUES ($1, $2, $3)`,
@@ -177,7 +172,7 @@ func (r *RideRepository) CreateCoordinate(coord *models.Coordinate) error {
 			id, entity_id, entity_type, latitude, longitude, address,
 			fare_amount, distance_km, duration_minutes, is_current
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		coord.ID, // <-- обязательно вставляем ID
+		coord.ID,
 		coord.EntityID,
 		coord.EntityType,
 		coord.Latitude,
@@ -192,6 +187,29 @@ func (r *RideRepository) CreateCoordinate(coord *models.Coordinate) error {
 		return fmt.Errorf("failed to create coordinate: %w", err)
 	}
 	return nil
+}
+
+// ✅ ДОБАВЛЕНО: Метод для получения координаты по ID
+func (r *RideRepository) GetCoordinate(coordinateID string) (*models.Coordinate, error) {
+	ctx := context.Background()
+
+	coord := &models.Coordinate{}
+	err := r.db.QueryRow(ctx, `
+		SELECT id, entity_id, entity_type, latitude, longitude, address,
+		       fare_amount, distance_km, duration_minutes, is_current, created_at, updated_at
+		FROM coordinates
+		WHERE id = $1`,
+		coordinateID,
+	).Scan(
+		&coord.ID, &coord.EntityID, &coord.EntityType, &coord.Latitude, &coord.Longitude,
+		&coord.Address, &coord.FareAmount, &coord.DistanceKM, &coord.DurationMinutes,
+		&coord.IsCurrent, &coord.CreatedAt, &coord.UpdatedAt,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get coordinate: %w", err)
+	}
+
+	return coord, nil
 }
 
 func (r *RideRepository) GetActiveRideByDriver(driverID string) (*models.Ride, error) {

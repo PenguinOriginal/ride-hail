@@ -11,7 +11,7 @@ import (
 	"ride-hail/internal/config"
 	"ride-hail/internal/database"
 	driverAPI "ride-hail/internal/driver-service/api"
-	driverMessaging "ride-hail/internal/driver-service/messaging"
+	driverMessaging "ride-hail/internal/driver-service/messaging" // Используем один алиас
 	driverRepo "ride-hail/internal/driver-service/repository"
 	driverRouter "ride-hail/internal/driver-service/router"
 	driverService "ride-hail/internal/driver-service/service"
@@ -70,12 +70,14 @@ func main() {
 	// Initialize WebSocket Hub
 	hub := driverWS.NewHub(log)
 	go hub.Run()
+
 	coordinator.AddService("WebSocket Hub", hub)
+	
+	// 1. КОНФИГУРАЦИЯ QUEUE И BINDING
 	if err := rabbit.DeclareQueue("driver_matching", true, false, false, false, nil); err != nil {
 		log.Error("Failed to declare driver_matching queue", err)
 		os.Exit(1)
 	}
-
 	// Привязка к exchange
 	if err := rabbit.BindQueue("driver_matching", "ride.request.*", "ride_topic", false, nil); err != nil {
 		log.Error("Failed to bind driver_matching queue", err)
@@ -86,15 +88,22 @@ func main() {
 		logger.F("exchange", "ride_topic"),
 		logger.F("routing_key", "ride.request.*"))
 
-	// Initialize RabbitMQ consumers with Hub for WebSocket communication
-	rideConsumer := driverMessaging.NewRideRequestConsumer(rabbit, service, hub, log)
+	// 2. Инициализация RabbitMQ Consumer (ОДИН РАЗ)
+	rideConsumer := driverMessaging.NewRideRequestConsumer(
+		rabbit,
+		service,
+		hub, // Передаем Hub
+		log,
+	)
+	
 	go func() {
-		if err := rideConsumer.StartConsuming(context.Background()); err != nil {
+		// Используем StartConsuming из driverMessaging
+		if err := rideConsumer.StartConsuming(context.Background()); err != nil { 
 			log.Error("Failed to start ride request consumer", err)
 		}
 	}()
 
-	// Initialize WebSocket handler with RideMatchingService (передаем rideConsumer)
+	// 3. Инициализация WebSocket handler с Consumer'ом
 	wsHandler := driverWS.NewWSHandler(hub, log, jwtService, rideConsumer)
 
 	jwtMiddleware := auth.NewJWTMiddleware(jwtService, log)

@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// ✅ ИСПРАВЛЕНО: Интерфейс для обработки ответов водителей
 type RideMatchingService interface {
 	HandleDriverResponse(offerID string, response *models.DriverResponse) error
 }
@@ -21,20 +22,20 @@ type WSHandler struct {
 	hub                 *Hub
 	log                 *logger.Logger
 	jwtService          *auth.JWTService
-	rideMatchingService RideMatchingService
+	rideMatchingService RideMatchingService // ✅ ДОБАВЛЕНО
 }
 
 func NewWSHandler(
 	hub *Hub,
 	log *logger.Logger,
 	jwtService *auth.JWTService,
-	rideMatchingService RideMatchingService,
+	rideMatchingService RideMatchingService, // ✅ ДОБАВЛЕНО
 ) *WSHandler {
 	return &WSHandler{
 		hub:                 hub,
 		log:                 log.WithAction("ws_handler"),
 		jwtService:          jwtService,
-		rideMatchingService: rideMatchingService,
+		rideMatchingService: rideMatchingService, // ✅ ДОБАВЛЕНО
 	}
 }
 
@@ -53,7 +54,6 @@ func (h *WSHandler) HandleDriverConnection(w http.ResponseWriter, r *http.Reques
 		IsAuthenticated: false,
 	}
 
-	// Таймер аутентификации на 60 секунд
 	driverConn.AuthTimer = time.AfterFunc(24*time.Hour, func() {
 		driverConn.mu.Lock()
 		authenticated := driverConn.IsAuthenticated
@@ -109,9 +109,7 @@ func (h *WSHandler) readPumpWithAuth(c *DriverConnection) {
 		c.Conn.Close()
 	}()
 
-	c.Conn.SetReadLimit(512 * 1024) // 512KB
-
-	// Устанавливаем начальный deadline ТОЛЬКО для неаутентифицированных драйверов
+	c.Conn.SetReadLimit(512 * 1024)
 	c.Conn.SetReadDeadline(time.Now().Add(70 * time.Second))
 
 	c.Conn.SetPongHandler(func(string) error {
@@ -120,10 +118,8 @@ func (h *WSHandler) readPumpWithAuth(c *DriverConnection) {
 		c.mu.Unlock()
 
 		if authenticated {
-			// ✅ Для аутентифицированных драйверов - БЕЗ deadline (time.Time{} = нет ограничения)
 			c.Conn.SetReadDeadline(time.Time{})
 		} else {
-			// Для неаутентифицированных - короткий deadline
 			c.Conn.SetReadDeadline(time.Now().Add(70 * time.Second))
 		}
 
@@ -178,7 +174,6 @@ func (h *WSHandler) readPumpWithAuth(c *DriverConnection) {
 func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSocketMessage) {
 	h.log.Info("Attempting to authenticate driver via WebSocket")
 
-	// Parse auth data
 	authData, ok := msg.Data.(map[string]interface{})
 	if !ok {
 		h.log.Error("Invalid authentication data format", nil)
@@ -193,13 +188,11 @@ func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSock
 		return
 	}
 
-	// Удаляем префикс "Bearer " если он есть
 	token := strings.TrimPrefix(tokenValue, "Bearer ")
 	token = strings.TrimSpace(token)
 
 	h.log.Info("Validating token", logger.F("token_length", len(token)))
 
-	// Validate token
 	claims, err := h.jwtService.ValidateToken(token)
 	if err != nil {
 		h.log.Error("Failed to validate WebSocket token", err)
@@ -207,33 +200,26 @@ func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSock
 		return
 	}
 
-	// Check if user is a driver
 	if claims.Role != "DRIVER" {
 		h.log.Error("User is not a driver", nil, logger.F("role", claims.Role))
 		h.sendAuthError(c, "Driver role required")
 		return
 	}
 
-	// ✅ ВАЖНО: Cancel auth timer - останавливаем таймер аутентификации
 	if c.AuthTimer != nil {
 		c.AuthTimer.Stop()
 	}
 
-	// Set authentication info
 	c.mu.Lock()
 	c.IsAuthenticated = true
 	c.DriverID = claims.DriverID
 	c.UserID = claims.UserID
 	c.mu.Unlock()
 
-	// ✅ КРИТИЧНО: После аутентификации убираем deadline полностью
-	// time.Time{} означает "нет ограничения по времени"
 	c.Conn.SetReadDeadline(time.Time{})
 
-	// Register driver in hub
 	c.Hub.register <- c
 
-	// Send auth success
 	authSuccessMsg := models.WebSocketMessage{
 		Type: models.WSMsgTypeAuthSuccess,
 		Data: models.WSAuthResponse{
@@ -269,7 +255,7 @@ func (h *WSHandler) sendAuthError(c *DriverConnection, errorMessage string) {
 
 func (h *WSHandler) handleAuthenticatedMessage(c *DriverConnection, msg models.WebSocketMessage) {
 	switch msg.Type {
-	case "ride_response":
+	case "ride_response": // ✅ ИСПРАВЛЕНО: Теперь обрабатывается
 		h.handleRideResponse(c, msg)
 	case models.WSMsgTypeLocationUpdate:
 		h.log.Debug("Received location update via WebSocket", logger.F("driver_id", c.DriverID))
@@ -282,6 +268,7 @@ func (h *WSHandler) handleAuthenticatedMessage(c *DriverConnection, msg models.W
 	}
 }
 
+// ✅ ИСПРАВЛЕНО: Метод для обработки ответов водителя на поездку
 func (h *WSHandler) handleRideResponse(c *DriverConnection, msg models.WebSocketMessage) {
 	h.log.Info("Received ride response from driver", logger.F("driver_id", c.DriverID))
 
@@ -329,6 +316,7 @@ func (h *WSHandler) handleRideResponse(c *DriverConnection, msg models.WebSocket
 		Timestamp: time.Now(),
 	}
 
+	// ✅ ИСПРАВЛЕНО: Вызываем метод RideMatchingService
 	if err := h.rideMatchingService.HandleDriverResponse(rideResponse.OfferID, driverResponse); err != nil {
 		h.log.Error("Failed to handle driver response", err,
 			logger.F("offer_id", rideResponse.OfferID),

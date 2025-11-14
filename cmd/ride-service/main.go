@@ -11,6 +11,7 @@ import (
 	"ride-hail/internal/config"
 	"ride-hail/internal/database"
 	"ride-hail/internal/logger"
+	"ride-hail/internal/messaging" // ✅ ДОБАВЛЕНО: Для RidePublisherWithRepo
 	"ride-hail/internal/rabbitmq"
 	"ride-hail/internal/ride-service/api"
 	"ride-hail/internal/ride-service/consumers"
@@ -66,14 +67,11 @@ func main() {
 	defer rabbit.Close()
 	coordinator.AddService("RabbitMQ", rabbit)
 
-	// No need for SetDB anymore - DB pool passed in constructor
-
-	// Declare queues
+	// --- КОНФИГУРАЦИЯ QUEUES ---
 	if err := rabbit.DeclareQueue("driver_responses", true, false, false, false, nil); err != nil {
 		log.Error("Failed to declare driver_responses queue", err)
 		os.Exit(1)
 	}
-
 	if err := rabbit.BindQueue("driver_responses", "driver.response.*", "driver_topic", false, nil); err != nil {
 		log.Error("Failed to bind driver_responses queue", err)
 		os.Exit(1)
@@ -83,7 +81,6 @@ func main() {
 		log.Error("Failed to declare location_updates_ride queue", err)
 		os.Exit(1)
 	}
-
 	if err := rabbit.BindQueue("location_updates_ride", "", "location_fanout", false, nil); err != nil {
 		log.Error("Failed to bind location_updates_ride queue", err)
 		os.Exit(1)
@@ -94,24 +91,35 @@ func main() {
 
 	// WebSocket Hub
 	hub := websocket.NewHub()
+	// ✅ Установка логгера для Hub, если это необходимо
+	// hub.log = log 
 	go hub.Run()
+	coordinator.AddService("WebSocket Hub", hub) 
 
-	// Service
-	svc := service.NewRideService(repo, rabbit, hub, log)
+	// 1. Инициализация Publisher (ИСПРАВЛЕНО: Добавлен messaging.NewRidePublisherWithRepo)
+	publisher := messaging.NewRidePublisherWithRepo(rabbit, repo, log) 
+
+	// 2. Service (ИСПРАВЛЕНО: Передаем publisher вместо raw rabbit)
+	svc := service.NewRideService(repo, publisher, hub, log) 
 	ctx := context.Background()
-	// Start consumers
+
+	// --- ЗАПУСК CONSUMERS В ГОРУТИНАХ (ИСПРАВЛЕНО) ---
 	driverConsumer := consumers.NewDriverResponseConsumer(rabbit, svc, log)
-	if err := driverConsumer.Start(ctx); err != nil {
-		log.Error("Failed to start driver response consumer", err)
-		os.Exit(1)
-	}
+	// coordinator.AddService("DriverResponseConsumer", driverConsumer)
+	go func() { // ✅ Consumer должен работать в горутине!
+		if err := driverConsumer.Start(ctx); err != nil {
+			log.Error("DriverResponseConsumer failed", err)
+		}
+	}()
 
 	locationConsumer := consumers.NewLocationUpdateConsumer(rabbit, svc, log)
-	if err := locationConsumer.Start(ctx); err != nil {
-		log.Error("Failed to start location update consumer", err)
-		os.Exit(1)
-	}
-
+	// coordinator.AddService("LocationUpdateConsumer", locationConsumer)
+	go func() { // ✅ Consumer должен работать в горутине!
+		if err := locationConsumer.Start(ctx); err != nil {
+			log.Error("LocationConsumer failed", err)
+		}
+	}()
+	
 	// API handlers
 	handlers := api.NewRideAPI(svc)
 

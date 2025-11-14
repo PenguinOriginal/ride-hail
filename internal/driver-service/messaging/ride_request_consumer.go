@@ -16,7 +16,6 @@ import (
 )
 
 func generateOfferID(rideID string) string {
-	// Генерируем 4 случайных байта = 8 hex символов
 	bytes := make([]byte, 4)
 	rand.Read(bytes)
 	randomHex := hex.EncodeToString(bytes)
@@ -27,11 +26,10 @@ type RideRequestConsumer struct {
 	mq            *rabbitmq.RabbitMQService
 	service       driverService.DriverServiceInterface
 	log           *logger.Logger
-	pendingOffers sync.Map     // key: offerID (string), value: *PendingOffer - thread-safe map
-	hub           HubInterface // WebSocket hub для отправки сообщений
+	pendingOffers sync.Map
+	hub           HubInterface
 }
 
-// HubInterface для WebSocket коммуникации
 type HubInterface interface {
 	SendToDriver(driverID string, message interface{}) error
 	IsDriverConnected(driverID string) bool
@@ -57,16 +55,14 @@ func NewRideRequestConsumer(
 		service: service,
 		hub:     hub,
 		log:     log.WithAction("ride_request_consumer"),
-		// pendingOffers инициализируется как sync.Map автоматически (zero value)
 	}
 }
 
-// RideRequest представляет входящий запрос на поездку
 type RideRequest struct {
 	RideID              string             `json:"ride_id"`
 	RideNumber          string             `json:"ride_number"`
-	PickupLocation      LocationData       `json:"pickup_location"`      // ✅
-	DestinationLocation LocationData       `json:"destination_location"` // ✅
+	PickupLocation      LocationData       `json:"pickup_location"`
+	DestinationLocation LocationData       `json:"destination_location"`
 	RideType            models.VehicleType `json:"ride_type"`
 	EstimatedFare       float64            `json:"estimated_fare"`
 	MaxDistanceKM       float64            `json:"max_distance_km"`
@@ -80,18 +76,15 @@ type LocationData struct {
 	Address string  `json:"address"`
 }
 
-// StartConsuming запускает потребление сообщений о запросах поездок
 func (c *RideRequestConsumer) StartConsuming(ctx context.Context) error {
 	queueName := "driver_matching"
 	exchange := "ride_topic"
 	routingKey := "ride.request.*"
 
-	// Настраиваем очередь
 	if err := c.mq.DeclareQueue(queueName, true, false, false, false, nil); err != nil {
 		return fmt.Errorf("failed to declare queue: %w", err)
 	}
 
-	// Привязываем очередь к exchange
 	if err := c.mq.BindQueue(queueName, routingKey, exchange, false, nil); err != nil {
 		return fmt.Errorf("failed to bind queue: %w", err)
 	}
@@ -111,13 +104,11 @@ func (c *RideRequestConsumer) StartConsuming(ctx context.Context) error {
 			c.log.Info("Stopping ride request consumer")
 			return nil
 		case msg, ok := <-msgs:
-			// ✅ ИСПРАВЛЕНО: Проверка закрытия канала
 			if !ok {
 				c.log.Error("RabbitMQ message channel closed", nil)
 				return fmt.Errorf("RabbitMQ message channel closed")
 			}
 
-			// Проверяем, что сообщение не пустое
 			if len(msg.Body) == 0 {
 				c.log.Debug("Received empty message, skipping")
 				continue
@@ -125,7 +116,7 @@ func (c *RideRequestConsumer) StartConsuming(ctx context.Context) error {
 
 			if err := c.handleRideRequest(ctx, msg.Body, msg.RoutingKey); err != nil {
 				c.log.Error("Failed to handle ride request", err)
-				msg.Nack(false, false) // Не возвращаем в очередь при ошибке
+				msg.Nack(false, false)
 			} else {
 				msg.Ack(false)
 			}
@@ -133,9 +124,7 @@ func (c *RideRequestConsumer) StartConsuming(ctx context.Context) error {
 	}
 }
 
-// handleRideRequest обрабатывает входящий запрос на поездку
 func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte, routingKey string) error {
-	// Проверяем, что сообщение не пустое
 	if len(body) == 0 {
 		return fmt.Errorf("received empty message")
 	}
@@ -151,10 +140,9 @@ func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte
 		logger.F("ride_type", request.RideType),
 		logger.F("correlation_id", request.CorrelationID))
 
-	// 1. Найти ближайших доступных водителей
 	radiusKM := request.MaxDistanceKM
 	if radiusKM == 0 {
-		radiusKM = 5.0 // default 5km radius
+		radiusKM = 5.0
 	}
 
 	nearbyDrivers, err := c.service.FindNearbyDrivers(
@@ -178,7 +166,6 @@ func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte
 		logger.F("ride_id", request.RideID),
 		logger.F("count", len(nearbyDrivers)))
 
-	// 2. Отправить предложения водителям (top 3-5) по очереди
 	maxDriversToTry := 5
 	if len(nearbyDrivers) < maxDriversToTry {
 		maxDriversToTry = len(nearbyDrivers)
@@ -192,7 +179,6 @@ func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte
 	for i := 0; i < maxDriversToTry; i++ {
 		driver := nearbyDrivers[i]
 
-		// Проверяем, подключен ли водитель через WebSocket
 		if !c.hub.IsDriverConnected(driver.ID) {
 			c.log.Debug("Driver not connected via WebSocket, skipping",
 				logger.F("driver_id", driver.ID))
@@ -204,7 +190,6 @@ func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte
 			logger.F("driver_id", driver.ID),
 			logger.F("driver_distance_km", driver.DistanceKM))
 
-		// Отправляем предложение и ждём ответа
 		accepted, driverResponse, err := c.sendOfferAndWait(ctx, request, driver, timeoutPerDriver)
 		if err != nil {
 			c.log.Error("Failed to send offer to driver", err,
@@ -214,7 +199,6 @@ func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte
 		}
 
 		if accepted {
-			// Водитель принял! Публикуем успешный результат
 			c.log.Info("Driver accepted ride",
 				logger.F("ride_id", request.RideID),
 				logger.F("driver_id", driver.ID))
@@ -227,30 +211,24 @@ func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte
 			logger.F("driver_id", driver.ID))
 	}
 
-	// Никто не принял
 	c.log.Info("No driver accepted the ride", logger.F("ride_id", request.RideID))
 	return c.publishNoDriversAvailable(request)
 }
 
-// sendOfferAndWait отправляет предложение водителю и ждёт ответа
 func (c *RideRequestConsumer) sendOfferAndWait(
 	ctx context.Context,
 	request RideRequest,
 	driver *models.NearbyDriver,
 	timeout time.Duration,
 ) (bool, *models.DriverResponse, error) {
-	// Создаём уникальный offer_id
 	offerID := generateOfferID(request.RideID)
 
-	// Подготавливаем контекст с таймаутом
 	offerCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	// Создаём канал для ответа с буфером
 	responseChan := make(chan *models.DriverResponse, 1)
-	defer close(responseChan) // ✅ ИСПРАВЛЕНО: Закрываем канал при выходе
+	defer close(responseChan)
 
-	// Сохраняем pending offer
 	pendingOffer := &PendingOffer{
 		OfferID:      offerID,
 		RideID:       request.RideID,
@@ -260,18 +238,14 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 		CancelFunc:   cancel,
 	}
 
-	// Сохраняем offer в sync.Map
 	c.pendingOffers.Store(offerID, pendingOffer)
 
-	// Удаляем offer после завершения
 	defer func() {
 		c.pendingOffers.Delete(offerID)
 	}()
 
-	// Рассчитываем earnings для водителя (80% от fare)
 	driverEarnings := request.EstimatedFare * 0.8
 
-	// Формируем сообщение с предложением
 	rideOffer := models.RideOffer{
 		OfferID:             offerID,
 		RideID:              request.RideID,
@@ -280,7 +254,7 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 		DestinationLocation: convertLocationDataToModelLocationData(request.DestinationLocation),
 		DriverEarnings:      driverEarnings,
 		DistanceToPickupKM:  driver.DistanceKM,
-		EstimatedDuration:   15, // TODO: calculate based on distance
+		EstimatedDuration:   15,
 		ExpiresAt:           pendingOffer.ExpiresAt,
 	}
 
@@ -290,7 +264,6 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 		Timestamp: time.Now(),
 	}
 
-	// Отправляем через WebSocket
 	if err := c.hub.SendToDriver(driver.ID, message); err != nil {
 		return false, nil, fmt.Errorf("failed to send offer via WebSocket: %w", err)
 	}
@@ -300,7 +273,6 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 		logger.F("driver_id", driver.ID),
 		logger.F("timeout_seconds", timeout.Seconds()))
 
-	// Ждём ответа или таймаута
 	select {
 	case response := <-responseChan:
 		return response.Accepted, response, nil
@@ -312,9 +284,8 @@ func (c *RideRequestConsumer) sendOfferAndWait(
 	}
 }
 
-// HandleDriverResponse обрабатывает ответ водителя (вызывается из WebSocket handler)
+// ✅ ИСПРАВЛЕНО: HandleDriverResponse теперь публичный метод
 func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *models.DriverResponse) error {
-	// Получаем offer из sync.Map
 	value, exists := c.pendingOffers.Load(offerID)
 	if !exists {
 		return fmt.Errorf("offer not found or expired: %s", offerID)
@@ -325,7 +296,6 @@ func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *mod
 		return fmt.Errorf("invalid offer data for: %s", offerID)
 	}
 
-	// Проверяем, что ответ от правильного водителя
 	if pendingOffer.DriverID != response.DriverID {
 		return fmt.Errorf("driver_id mismatch for offer %s", offerID)
 	}
@@ -335,7 +305,6 @@ func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *mod
 		logger.F("driver_id", response.DriverID),
 		logger.F("accepted", response.Accepted))
 
-	// Отправляем ответ в канал
 	select {
 	case pendingOffer.ResponseChan <- response:
 		return nil
@@ -344,7 +313,6 @@ func (c *RideRequestConsumer) HandleDriverResponse(offerID string, response *mod
 	}
 }
 
-// publishDriverAccepted публикует успешное принятие ride
 func (c *RideRequestConsumer) publishDriverAccepted(
 	request RideRequest,
 	driver *models.NearbyDriver,
@@ -354,16 +322,16 @@ func (c *RideRequestConsumer) publishDriverAccepted(
 		"ride_id":                   request.RideID,
 		"driver_id":                 driver.ID,
 		"accepted":                  true,
-		"estimated_arrival_minutes": 3, // TODO: calculate based on distance and speed
+		"estimated_arrival_minutes": 3,
 		"driver_location": map[string]float64{
 			"latitude":  response.Location.Latitude,
 			"longitude": response.Location.Longitude,
 		},
 		"driver_info": map[string]interface{}{
-			"name":   "Driver Name", // TODO: get from driver profile
+			"name":   "Driver Name",
 			"rating": driver.Rating,
 			"vehicle": map[string]string{
-				"make":  "Toyota", // TODO: get from vehicle_attrs
+				"make":  "Toyota",
 				"model": "Camry",
 				"color": "White",
 				"plate": driver.LicenseNumber,
@@ -391,7 +359,6 @@ func (c *RideRequestConsumer) publishDriverAccepted(
 	return nil
 }
 
-// publishNoDriversAvailable публикует событие об отсутствии доступных водителей
 func (c *RideRequestConsumer) publishNoDriversAvailable(request RideRequest) error {
 	noDriversResponse := map[string]interface{}{
 		"ride_id":        request.RideID,
@@ -419,7 +386,6 @@ func (c *RideRequestConsumer) publishNoDriversAvailable(request RideRequest) err
 	return nil
 }
 
-// Helper function
 func convertLocationDataToModelLocationData(coord LocationData) models.LocationData {
 	return models.LocationData{
 		Latitude:  coord.Lat,
@@ -427,3 +393,4 @@ func convertLocationDataToModelLocationData(coord LocationData) models.LocationD
 		Address:   coord.Address,
 	}
 }
+	
