@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"net/http"
+
 	"ride-hail/internal/logger"
 )
 

@@ -2,6 +2,7 @@ package driver
 
 import (
 	"net/http"
+
 	"ride-hail/internal/auth"
 	api "ride-hail/internal/driver-service/api"
 	ws "ride-hail/internal/driver-service/websocket"

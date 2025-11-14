@@ -121,7 +121,7 @@ func ExtractTokenFromHeader(authHeader string) (string, error) {
 	if len(parts) != 2 || strings.ToLower(parts[0]) != "bearer" {
 		return "", errors.New("invalid authorization header format")
 	}
-	
+
 	return parts[1], nil
 }
 

@@ -6,12 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sync"
+	"time"
+
 	driverService "ride-hail/internal/driver-service/service"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
 	"ride-hail/internal/rabbitmq"
-	"sync"
-	"time"
 )
 
 func generateOfferID(rideID string) string {
@@ -163,7 +164,6 @@ func (c *RideRequestConsumer) handleRideRequest(ctx context.Context, body []byte
 		request.RideType,
 		radiusKM,
 	)
-
 	if err != nil {
 		c.log.Error("Failed to find nearby drivers", err, logger.F("ride_id", request.RideID))
 		return c.publishNoDriversAvailable(request)

@@ -78,6 +78,7 @@ func LoadEnv() (*Config, error) {
 
 	return cfg, nil
 }
+
 func getEnv(key, fallback string) string {
 	if value, exists := os.LookupEnv(key); exists {
 		return value
@@ -95,4 +96,3 @@ func (c *Config) RabbitMQURL() string {
 	return fmt.Sprintf("amqp://%s:%s@%s:%d/",
 		c.RBUser, c.RBPassword, c.RBHost, c.RBPort)
 }
-	

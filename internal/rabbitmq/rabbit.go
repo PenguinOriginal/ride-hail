@@ -2,9 +2,10 @@ package rabbitmq
 
 import (
 	"context"
+	"time"
+
 	"ride-hail/internal/config"
 	"ride-hail/internal/logger"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rabbitmq/amqp091-go"

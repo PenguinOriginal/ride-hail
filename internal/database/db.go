@@ -2,9 +2,10 @@ package database
 
 import (
 	"context"
+	"time"
+
 	"ride-hail/internal/config"
 	"ride-hail/internal/logger"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -77,7 +78,6 @@ func (d *DB) Close() {
 }
 
 func (d *DB) HealthCheck(ctx context.Context) error {
-
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 

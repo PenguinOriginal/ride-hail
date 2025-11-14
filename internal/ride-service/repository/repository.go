@@ -193,6 +193,7 @@ func (r *RideRepository) CreateCoordinate(coord *models.Coordinate) error {
 	}
 	return nil
 }
+
 func (r *RideRepository) GetActiveRideByDriver(driverID string) (*models.Ride, error) {
 	query := `
 		SELECT id, created_at, updated_at, ride_number, passenger_id, driver_id,
@@ -215,7 +216,6 @@ func (r *RideRepository) GetActiveRideByDriver(driverID string) (*models.Ride, e
 		&ride.CancellationReason, &ride.EstimatedFare, &ride.FinalFare,
 		&ride.PickupCoordinateID, &ride.DestinationCoordinateID,
 	)
-
 	if err != nil {
 		if err.Error() == "no rows in result set" {
 			return nil, nil

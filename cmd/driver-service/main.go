@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
+
 	"ride-hail/internal/auth"
 	"ride-hail/internal/config"
 	"ride-hail/internal/database"
@@ -17,7 +19,6 @@ import (
 	"ride-hail/internal/logger"
 	"ride-hail/internal/rabbitmq"
 	"ride-hail/internal/shutdown"
-	"time"
 )
 
 func main() {

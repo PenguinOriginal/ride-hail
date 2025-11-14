@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+
 	"ride-hail/internal/database"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
@@ -333,7 +334,6 @@ func (r *AdminRepository) GetSystemStatistics(ctx context.Context) (*SystemMetri
 		&metrics.AverageRideDurationMinutes,
 		&metrics.CancellationRate,
 	)
-
 	if err != nil {
 		r.log.Error("Failed to get system statistics", err)
 		return nil, fmt.Errorf("failed to query system statistics: %w", err)
@@ -522,7 +522,6 @@ func (r *AdminRepository) GetActiveRides(ctx context.Context, limit, offset int)
 			&ride.DistanceCompletedKm,
 			&ride.DistanceRemainingKm,
 		)
-
 		if err != nil {
 			r.log.Error("Failed to scan active ride row", err)
 			continue
@@ -567,7 +566,6 @@ func (r *AdminRepository) CreateUser(ctx context.Context, user *models.User) err
 		user.PasswordHash,
 		user.Attrs,
 	).Scan(&user.ID)
-
 	if err != nil {
 		r.log.Error("Failed to create user", err, logger.F("email", user.Email))
 		return fmt.Errorf("failed to create user: %w", err)
@@ -598,7 +596,6 @@ func (r *AdminRepository) GetUserByEmail(ctx context.Context, email string) (*mo
 		&user.PasswordHash,
 		&user.Attrs,
 	)
-
 	if err != nil {
 		r.log.Error("Failed to get user by email", err, logger.F("email", email))
 		return nil, fmt.Errorf("user not found: %w", err)

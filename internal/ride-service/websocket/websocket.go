@@ -3,10 +3,11 @@ package websocket
 import (
 	"encoding/json"
 	"fmt"
-	"ride-hail/internal/logger"
-	"ride-hail/internal/models"
 	"sync"
 	"time"
+
+	"ride-hail/internal/logger"
+	"ride-hail/internal/models"
 
 	"github.com/gorilla/websocket"
 )

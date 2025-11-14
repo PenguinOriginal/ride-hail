@@ -26,11 +26,11 @@ func (r *LocationRateLimiter) CanUpdate(driverID string) bool {
 	r.mutex.RLock()
 	lastTime, exists := r.lastUpdate[driverID]
 	r.mutex.RUnlock()
-	
+
 	if !exists {
 		return true // First update allowed
 	}
-	
+
 	return time.Since(lastTime) >= r.interval
 }
 
@@ -45,7 +45,7 @@ func (r *LocationRateLimiter) UpdateTime(driverID string) {
 func (r *LocationRateLimiter) CleanupOldEntries() {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
-	
+
 	cutoff := time.Now().Add(-1 * time.Hour)
 	for driverID, lastTime := range r.lastUpdate {
 		if lastTime.Before(cutoff) {
@@ -59,15 +59,15 @@ func (r *LocationRateLimiter) GetRemainingTime(driverID string) time.Duration {
 	r.mutex.RLock()
 	lastTime, exists := r.lastUpdate[driverID]
 	r.mutex.RUnlock()
-	
+
 	if !exists {
 		return 0 // Can update immediately
 	}
-	
+
 	elapsed := time.Since(lastTime)
 	if elapsed >= r.interval {
 		return 0 // Can update now
 	}
-	
+
 	return r.interval - elapsed
 }

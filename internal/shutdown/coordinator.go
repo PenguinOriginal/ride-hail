@@ -4,9 +4,10 @@ import (
 	"context"
 	"os"
 	"os/signal"
-	"ride-hail/internal/logger"
 	"syscall"
 	"time"
+
+	"ride-hail/internal/logger"
 )
 
 type Shutdownable interface {
@@ -27,7 +28,6 @@ func NewCoordinator(log *logger.Logger) *Coodinator {
 
 func (c *Coodinator) AddService(name string, s Shutdownable) {
 	c.service[name] = s
-
 }
 
 func (c *Coodinator) WithAndShutdown() {

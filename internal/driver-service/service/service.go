@@ -3,14 +3,15 @@ package driver
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
+
 	"ride-hail/internal/auth"
 	driverRepo "ride-hail/internal/driver-service/repository"
 	utils "ride-hail/internal/driver-service/utils"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
 	"ride-hail/internal/rabbitmq"
-	"strings"
-	"time"
 )
 
 type DriverServiceInterface interface {
@@ -83,7 +84,6 @@ func (s *DriverService) UpdateDriverStatus(ctx context.Context, driverID string,
 	routingKey := "driver.status_change." + string(status)
 	if err := s.mq.Publish("driver_topic", routingKey, publishStatus); err != nil {
 		s.log.Error("Failed to publish status change event", err)
-
 	}
 
 	return nil
@@ -148,7 +148,7 @@ func (s *DriverService) UpdateDriverLocation(ctx context.Context, driverID strin
 	if err := s.mq.Publish("location_fanout", "", eventData); err != nil {
 		s.log.Error("Failed to publish location update event", err)
 	}
-	
+
 	return nil
 }
 
@@ -195,7 +195,6 @@ func (s *DriverService) StartDriverSession(ctx context.Context, driverID string)
 }
 
 func (s *DriverService) EndDriverSession(ctx context.Context, sessionID, driverID string) (*models.DriverSession, error) {
-
 	if err := utils.ValidateDriverID(driverID); err != nil {
 		return nil, fmt.Errorf("invalid driver ID: %w", err)
 	}
@@ -216,7 +215,6 @@ func (s *DriverService) EndDriverSession(ctx context.Context, sessionID, driverI
 	eventData := []byte(fmt.Sprintf(`{"driver_id": "%s", "session_id": "%s", "rides": %d}`, driverID, session.ID, session.TotalRides))
 	if err := s.mq.Publish("analytics_topic", "driver.session.ended", eventData); err != nil {
 		s.log.Error("Failed to publish session ended event", err)
-
 	}
 
 	return session, nil

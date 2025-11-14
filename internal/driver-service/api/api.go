@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
+
 	service "ride-hail/internal/driver-service/service"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
-	"strings"
-	"time"
 )
 
 type DriverApi struct {

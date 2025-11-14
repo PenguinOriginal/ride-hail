@@ -3,6 +3,7 @@ package driveRepo
 import (
 	"context"
 	"fmt"
+
 	"ride-hail/internal/database"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
@@ -284,7 +285,6 @@ func (r *DriverRepository) GetUserAndDriverByEmail(ctx context.Context, email st
 		&driver.ID, &driver.CreatedAt, &driver.UpdatedAt, &driver.LicenseNumber, &driver.VehicleType, &driver.VehicleAttrs,
 		&driver.Rating, &driver.TotalRides, &driver.TotalEarnings, &driver.Status, &driver.IsVerified,
 	)
-
 	if err != nil {
 		log.Error("Failed to get user and driver by email", err, logger.F("email", email))
 		return nil, nil, err

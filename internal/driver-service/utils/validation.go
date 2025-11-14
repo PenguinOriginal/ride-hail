@@ -3,8 +3,9 @@ package driver
 import (
 	"fmt"
 	"regexp"
-	"ride-hail/internal/models"
 	"strings"
+
+	"ride-hail/internal/models"
 )
 
 // Email validation

@@ -3,6 +3,7 @@ package consumers
 import (
 	"context"
 	"encoding/json"
+
 	"ride-hail/internal/logger"
 	"ride-hail/internal/rabbitmq"
 )

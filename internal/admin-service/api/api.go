@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
+
 	service "ride-hail/internal/admin-service/service"
 	utils "ride-hail/internal/driver-service/utils"
 	"ride-hail/internal/logger"
 	"ride-hail/internal/models"
-	"strconv"
-	"strings"
 )
 
 type AdminApi struct {

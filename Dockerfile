@@ -44,7 +44,7 @@ ARG SERVICE_NAME
 ENV SERVICE_NAME=${SERVICE_NAME}
 
 # Копирование бинарника с правильными правами
-COPY --from=builder --chmod=755 /${SERVICE_NAME} /app/service
+COPY --from=builder  /${SERVICE_NAME} /app/service
 
 # Переключение на непривилегированного пользователя
 USER appuser

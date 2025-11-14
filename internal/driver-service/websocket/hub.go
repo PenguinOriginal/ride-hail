@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"ride-hail/internal/logger"
-	"ride-hail/internal/models"
 	"sync"
 	"time"
+
+	"ride-hail/internal/logger"
+	"ride-hail/internal/models"
 
 	"github.com/gorilla/websocket"
 )
@@ -307,5 +308,4 @@ func (h *Hub) Close() {
 	close(h.broadcast)
 
 	h.log.Info("WebSocket Hub closed")
-
 }
