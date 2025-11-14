@@ -174,16 +174,19 @@ func (h *WSHandler) readPumpWithAuth(c *DriverConnection) {
 func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSocketMessage) {
 	h.log.Info("Attempting to authenticate driver via WebSocket")
 
-	authData, ok := msg.Data.(map[string]interface{})
-	if !ok {
-		h.log.Error("Invalid authentication data format", nil)
-		h.sendAuthError(c, "Invalid authentication data format")
-		return
-	}
+	tokenValue := msg.Token
 
-	tokenValue, ok := authData["token"].(string)
-	if !ok || tokenValue == "" {
-		h.log.Error("Token is missing or not a string", nil)
+	if tokenValue == "" && msg.Data != nil {
+		if dataMap, ok := msg.Data.(map[string]interface{}); ok {
+			if val, exists := dataMap["token"].(string); exists {
+				tokenValue = val
+			}
+		}
+	}
+	// --------------------------
+
+	if tokenValue == "" {
+		h.log.Error("Token is missing", nil)
 		h.sendAuthError(c, "Token is required")
 		return
 	}
@@ -191,6 +194,7 @@ func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSock
 	token := strings.TrimPrefix(tokenValue, "Bearer ")
 	token = strings.TrimSpace(token)
 
+	// Дальше код остается без изменений...
 	h.log.Info("Validating token", logger.F("token_length", len(token)))
 
 	claims, err := h.jwtService.ValidateToken(token)

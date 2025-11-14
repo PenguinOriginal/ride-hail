@@ -178,17 +178,20 @@ func (h *WSHandler) readPumpWithAuth(c *Client, authTimer *time.Timer) {
 func (h *WSHandler) handleAuthentication(c *Client, msg models.WebSocketMessage, authTimer *time.Timer) {
 	h.log.Info("Attempting to authenticate passenger via WebSocket")
 
-	// Parse auth data
-	authData, ok := msg.Data.(map[string]interface{})
-	if !ok {
-		h.log.Error("Invalid authentication data format", nil)
-		h.sendAuthError(c, "Invalid authentication data format")
-		return
+	// 1. Сначала пробуем взять токен из верхнего уровня (Новое поле в models.go)
+	tokenValue := msg.Token
+
+	// 2. Если там пусто, пробуем взять из Data (для совместимости со старым форматом)
+	if tokenValue == "" && msg.Data != nil {
+		if dataMap, ok := msg.Data.(map[string]interface{}); ok {
+			if val, exists := dataMap["token"].(string); exists {
+				tokenValue = val
+			}
+		}
 	}
 
-	tokenValue, ok := authData["token"].(string)
-	if !ok || tokenValue == "" {
-		h.log.Error("Token is missing or not a string", nil)
+	if tokenValue == "" {
+		h.log.Error("Token is missing", nil)
 		h.sendAuthError(c, "Token is required")
 		return
 	}

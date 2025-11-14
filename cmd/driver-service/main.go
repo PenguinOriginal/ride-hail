@@ -72,7 +72,7 @@ func main() {
 	go hub.Run()
 
 	coordinator.AddService("WebSocket Hub", hub)
-	
+
 	// 1. КОНФИГУРАЦИЯ QUEUE И BINDING
 	if err := rabbit.DeclareQueue("driver_matching", true, false, false, false, nil); err != nil {
 		log.Error("Failed to declare driver_matching queue", err)
@@ -95,10 +95,10 @@ func main() {
 		hub, // Передаем Hub
 		log,
 	)
-	
+
 	go func() {
 		// Используем StartConsuming из driverMessaging
-		if err := rideConsumer.StartConsuming(context.Background()); err != nil { 
+		if err := rideConsumer.StartConsuming(context.Background()); err != nil {
 			log.Error("Failed to start ride request consumer", err)
 		}
 	}()

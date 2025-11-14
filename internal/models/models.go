@@ -217,6 +217,7 @@ type WebSocketMessage struct {
 	Data      interface{} `json:"data,omitempty"`
 	Error     string      `json:"error,omitempty"`
 	Timestamp time.Time   `json:"timestamp"`
+	Token     string      `json:"token,omitempty"`
 }
 
 type RideOffer struct {
