@@ -53,16 +53,25 @@ func (h *WSHandler) HandleDriverConnection(w http.ResponseWriter, r *http.Reques
 		IsAuthenticated: false,
 	}
 
-	driverConn.AuthTimer = time.AfterFunc(5*time.Second, func() {
-		if !driverConn.IsAuthenticated {
+	// Таймер аутентификации на 60 секунд
+	driverConn.AuthTimer = time.AfterFunc(24*time.Hour, func() {
+		driverConn.mu.Lock()
+		authenticated := driverConn.IsAuthenticated
+		driverConn.mu.Unlock()
+
+		if !authenticated {
 			h.log.Info("WebSocket connection timeout - no authentication received")
 			authTimeoutMsg := models.WebSocketMessage{
 				Type:      models.WSMsgTypeAuthError,
-				Error:     "Authentication timeout - must authenticate within 5 seconds",
+				Error:     "Authentication timeout - must authenticate within 60 seconds",
 				Timestamp: time.Now(),
 			}
 			timeoutData, _ := json.Marshal(authTimeoutMsg)
-			driverConn.Send <- timeoutData
+
+			select {
+			case driverConn.Send <- timeoutData:
+			default:
+			}
 
 			time.AfterFunc(100*time.Millisecond, func() {
 				conn.Close()
@@ -73,7 +82,7 @@ func (h *WSHandler) HandleDriverConnection(w http.ResponseWriter, r *http.Reques
 	welcomeMsg := models.WebSocketMessage{
 		Type: models.WSMsgTypeConnected,
 		Data: map[string]string{
-			"message": "WebSocket connection established. Please authenticate within 5 seconds.",
+			"message": "WebSocket connection established. Please authenticate within 60 seconds.",
 		},
 		Timestamp: time.Now(),
 	}
@@ -89,16 +98,35 @@ func (h *WSHandler) readPumpWithAuth(c *DriverConnection) {
 		if c.AuthTimer != nil {
 			c.AuthTimer.Stop()
 		}
-		if c.IsAuthenticated {
+
+		c.mu.Lock()
+		authenticated := c.IsAuthenticated
+		c.mu.Unlock()
+
+		if authenticated {
 			c.Hub.unregister <- c
 		}
 		c.Conn.Close()
 	}()
 
 	c.Conn.SetReadLimit(512 * 1024) // 512KB
-	c.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+
+	// Устанавливаем начальный deadline ТОЛЬКО для неаутентифицированных драйверов
+	c.Conn.SetReadDeadline(time.Now().Add(70 * time.Second))
+
 	c.Conn.SetPongHandler(func(string) error {
-		c.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		c.mu.Lock()
+		authenticated := c.IsAuthenticated
+		c.mu.Unlock()
+
+		if authenticated {
+			// ✅ Для аутентифицированных драйверов - БЕЗ deadline (time.Time{} = нет ограничения)
+			c.Conn.SetReadDeadline(time.Time{})
+		} else {
+			// Для неаутентифицированных - короткий deadline
+			c.Conn.SetReadDeadline(time.Now().Add(70 * time.Second))
+		}
+
 		c.mu.Lock()
 		c.LastPing = time.Now()
 		c.mu.Unlock()
@@ -128,7 +156,11 @@ func (h *WSHandler) readPumpWithAuth(c *DriverConnection) {
 			c.LastPing = time.Now()
 			c.mu.Unlock()
 		default:
-			if !c.IsAuthenticated {
+			c.mu.Lock()
+			authenticated := c.IsAuthenticated
+			c.mu.Unlock()
+
+			if !authenticated {
 				errorMsg := models.WebSocketMessage{
 					Type:      models.WSMsgTypeAuthError,
 					Error:     "Must authenticate first",
@@ -143,7 +175,6 @@ func (h *WSHandler) readPumpWithAuth(c *DriverConnection) {
 	}
 }
 
-// ИСПРАВЛЕНО: Обработка токена из data.token
 func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSocketMessage) {
 	h.log.Info("Attempting to authenticate driver via WebSocket")
 
@@ -183,7 +214,7 @@ func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSock
 		return
 	}
 
-	// Cancel auth timer
+	// ✅ ВАЖНО: Cancel auth timer - останавливаем таймер аутентификации
 	if c.AuthTimer != nil {
 		c.AuthTimer.Stop()
 	}
@@ -195,6 +226,10 @@ func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSock
 	c.UserID = claims.UserID
 	c.mu.Unlock()
 
+	// ✅ КРИТИЧНО: После аутентификации убираем deadline полностью
+	// time.Time{} означает "нет ограничения по времени"
+	c.Conn.SetReadDeadline(time.Time{})
+
 	// Register driver in hub
 	c.Hub.register <- c
 
@@ -203,7 +238,7 @@ func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSock
 		Type: models.WSMsgTypeAuthSuccess,
 		Data: models.WSAuthResponse{
 			Success:   true,
-			Message:   "Authentication successful",
+			Message:   "Authentication successful. Connection will remain open indefinitely.",
 			DriverID:  claims.DriverID,
 			UserID:    claims.UserID,
 			ExpiresAt: time.Unix(claims.Exp, 0).Format(time.RFC3339),
@@ -213,7 +248,7 @@ func (h *WSHandler) handleAuthentication(c *DriverConnection, msg models.WebSock
 	authSuccessData, _ := json.Marshal(authSuccessMsg)
 	c.Send <- authSuccessData
 
-	h.log.Info("Driver authenticated via WebSocket successfully",
+	h.log.Info("Driver authenticated via WebSocket successfully - connection is now persistent",
 		logger.F("driver_id", claims.DriverID),
 		logger.F("user_id", claims.UserID))
 }

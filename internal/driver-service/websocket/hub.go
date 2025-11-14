@@ -143,7 +143,7 @@ func (h *Hub) SendToDriver(driverID string, message interface{}) error {
 	select {
 	case conn.Send <- data:
 		return nil
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		return fmt.Errorf("timeout sending message to driver %s", driverID)
 	}
 }

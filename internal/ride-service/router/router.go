@@ -19,6 +19,9 @@ func NewRouter(rideAPI *api.RideAPI, wsHandler *websocket.WSHandler) http.Handle
 	})
 
 	// WebSocket endpoint for passengers
+	// Authentication happens AFTER connection via WebSocket message
+	// Connection: ws://{host}/ws/passengers
+	// Then send: {"type": "auth", "data": {"token": "Bearer {passenger_token}"}}
 	mux.HandleFunc("GET /ws/passengers", wsHandler.HandlePassengerConnection)
 
 	// Ride service endpoints

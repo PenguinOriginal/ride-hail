@@ -36,8 +36,10 @@ func (r *Router) SetupRoutes() *http.ServeMux {
 	// Public routes (no authentication required)
 	mux.HandleFunc("GET /health", r.healthCheckHandler)
 
-	// Protected routes (JWT authentication required + auto-verification)
-	// WebSocket connection (authentication happens after connection)
+	// WebSocket connection for drivers
+	// Authentication happens AFTER connection via WebSocket message
+	// Connection: ws://{host}/ws/drivers
+	// Then send: {"type": "auth", "data": {"token": "Bearer {driver_token}"}}
 	mux.HandleFunc("GET /ws/drivers", r.wsHandler.HandleDriverConnection)
 
 	// Driver status management (requires JWT + auto-verification)

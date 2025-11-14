@@ -127,7 +127,7 @@ func (h *Hub) SendToClient(clientID string, message interface{}) error {
 	select {
 	case client.send <- data:
 		return nil
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		return fmt.Errorf("timeout sending message to passenger %s", clientID)
 	}
 }
