@@ -83,13 +83,7 @@ func (r *AdminRepository) RegisterUserAndDriver(ctx context.Context, user *model
 		return fmt.Errorf("could not start transaction: %w", err)
 	}
 
-	defer func() {
-		if r := recover(); r != nil || err != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil {
-				log.Error("Failed to rollback transaction", rbErr)
-			}
-		}
-	}()
+	
 
 	// Insert user
 	queryUser := `INSERT INTO users (email, role, password_hash, status)

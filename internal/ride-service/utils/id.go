@@ -10,7 +10,7 @@ func GenerateID() string {
 	b := make([]byte, 16)
 	_, err := rand.Read(b)
 	if err != nil {
-		panic(fmt.Errorf("failed to generate random ID: %v", err))
+		fmt.Println("failed to generate random ID: ")
 	}
 
 	// Set version (4) and variant (2) bits

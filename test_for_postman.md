@@ -327,3 +327,11 @@ OFFLINE → AVAILABLE → BUSY → AVAILABLE → OFFLINE
 Проверьте что отправили auth сообщение
 Проверьте логи сервера
 Используйте Postman WebSocket клиент
+
+
+{
+    "type": "auth",
+    "data": {
+        "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiODVjYjZlNTctYjU4Zi00YWNjLWIwNjgtMWExZTA3NDdlOGRhIiwicm9sZSI6IlBBU1NFTkdFUiIsImVtYWlsIjoicGFhYWFhYWFzc2VuZ2VyX3Rlc3RfQHRlc3QuY29tIiwiZXhwIjoxNzYzMzAxOTQxLCJpYXQiOjE3NjMyMTU1NDF9.zJgMPKiH_L_YHTcoQqYKrXfqs59IT-WaBL0eBHtdkwc"
+    }
+}

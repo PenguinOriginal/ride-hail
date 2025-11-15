@@ -31,6 +31,7 @@ type DriverConnection struct {
 	IsAuthenticated bool
 	AuthTimer       *time.Timer
 	mu              sync.Mutex
+	isClosed        bool
 }
 type Hub struct {
 	drivers    map[string]*DriverConnection
@@ -55,7 +56,32 @@ func NewHub(log *logger.Logger) *Hub {
 		log:        log,
 	}
 }
+func (c *DriverConnection) SendMessage(message []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
+	if c.isClosed {
+		return fmt.Errorf("connection closed")
+	}
+
+	select {
+	case c.Send <- message:
+		return nil
+	default:
+		return fmt.Errorf("buffer full")
+	}
+}
+func (c *DriverConnection) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.isClosed {
+		return
+	}
+	c.isClosed = true
+	close(c.Send)
+	c.Conn.Close()
+}
 func (h *Hub) Run() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -71,7 +97,7 @@ func (h *Hub) Run() {
 			h.mu.Lock()
 			if _, ok := h.drivers[conn.DriverID]; ok {
 				delete(h.drivers, conn.DriverID)
-				close(conn.Send)
+
 			}
 			h.mu.Unlock()
 			h.log.Info("Driver disconnected from WebSocket", logger.F("driver_id", conn.DriverID))
@@ -81,13 +107,12 @@ func (h *Hub) Run() {
 			conn, ok := h.drivers[message.DriverID]
 			h.mu.Unlock()
 			if ok {
-				select {
-				case conn.Send <- message.Data:
-				default:
-					h.mu.Lock()
-					close(conn.Send)
-					delete(h.drivers, message.DriverID)
-					h.mu.Unlock()
+				if err := conn.SendMessage(message.Data); err != nil {
+					// Если не вышло отправить, отключаем водителя асинхронно
+					go func(c *DriverConnection) {
+						h.unregister <- c
+						c.Close()
+					}(conn)
 				}
 			}
 		case <-ticker.C:
@@ -107,13 +132,8 @@ func (h *Hub) pingAllDrivers() {
 	}
 	data, _ := json.Marshal(pingMsg)
 
-	for DriverID, conn := range h.drivers {
-		select {
-		case conn.Send <- data:
-		default:
-			h.log.Debug("Failed to send ping to driver", logger.F("driver_id", DriverID))
-
-		}
+	for _, conn := range h.drivers {
+		_ = conn.SendMessage(data)
 	}
 }
 
@@ -132,20 +152,7 @@ func (h *Hub) SendToDriver(driverID string, message interface{}) error {
 		return fmt.Errorf("driver %s not connected", driverID)
 	}
 
-	// Защита от паники при записи в закрытый канал
-	defer func() {
-		if r := recover(); r != nil {
-			h.log.Error("Recovered from panic when sending to driver",
-				fmt.Errorf("%v", r), logger.F("driver_id", driverID))
-		}
-	}()
-
-	select {
-	case conn.Send <- data:
-		return nil
-	case <-time.After(10 * time.Second):
-		return fmt.Errorf("timeout sending message to driver %s", driverID)
-	}
+	return conn.SendMessage(data)
 }
 
 func (h *Hub) IsDriverConnected(driverID string) bool {
@@ -157,13 +164,7 @@ func (h *Hub) IsDriverConnected(driverID string) bool {
 
 func (c *DriverConnection) readPump() {
 	defer func() {
-		// Защита от паники при отправке в закрытый канал
-		if r := recover(); r != nil {
-			c.Hub.log.Error("Recovered from panic in readPump",
-				fmt.Errorf("%v", r), logger.F("driver_id", c.DriverID))
-		}
-
-		// Безопасное отключение с таймаутом
+		// 1. Попытка удалить из хаба (с таймаутом, чтобы не зависнуть, если хаб мертв)
 		select {
 		case c.Hub.unregister <- c:
 		case <-time.After(1 * time.Second):
@@ -171,12 +172,18 @@ func (c *DriverConnection) readPump() {
 				nil, logger.F("driver_id", c.DriverID))
 		}
 
-		c.Conn.Close()
+		// 2. ВАЖНО: Вызываем безопасный метод Close(), а не c.Conn.Close() напрямую!
+		// Этот метод ставит флаг isClosed и безопасно закрывает канал c.Send.
+		c.Close()
 	}()
 
+	c.Conn.SetReadLimit(1024 * 1024) // Лимит 1Мб
 	c.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+
 	c.Conn.SetPongHandler(func(string) error {
 		c.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+
+		// Защищаем обновление времени мьютексом
 		c.mu.Lock()
 		c.LastPing = time.Now()
 		c.mu.Unlock()

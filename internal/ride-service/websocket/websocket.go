@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -25,7 +26,42 @@ type Client struct {
 	send     chan []byte
 	id       string
 	lastPing time.Time
+
+	// Добавлена защита состояния клиента
 	mu       sync.Mutex
+	isClosed bool
+}
+
+// Send - безопасный метод отправки сообщения клиенту.
+// Гарантирует, что мы не пишем в закрытый канал.
+func (c *Client) Send(message []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.isClosed {
+		return errors.New("client connection is closed")
+	}
+
+	select {
+	case c.send <- message:
+		return nil
+	default:
+		return errors.New("client send buffer is full")
+	}
+}
+
+// Close - безопасное закрытие соединения со стороны клиента
+func (c *Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.isClosed {
+		return
+	}
+
+	c.isClosed = true
+	close(c.send)
+	c.conn.Close()
 }
 
 type Hub struct {
@@ -33,8 +69,10 @@ type Hub struct {
 	broadcast  chan []byte
 	register   chan *Client
 	unregister chan *Client
-	mu         sync.RWMutex
-	log        *logger.Logger
+
+	mu       sync.RWMutex
+	shutdown bool // Флаг для безопасной остановки
+	log      *logger.Logger
 }
 
 func NewHub() *Hub {
@@ -43,6 +81,26 @@ func NewHub() *Hub {
 		register:   make(chan *Client),
 		unregister: make(chan *Client),
 		clients:    make(map[string]*Client),
+	}
+}
+
+// RegisterSafe - безопасная регистрация клиента.
+// Защищает от записи в закрытый канал register при остановке сервиса.
+func (h *Hub) Register(c *Client) error {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	if h.shutdown {
+		return errors.New("hub is shutting down")
+	}
+
+	// ВАЖНО: Мы держим RLock во время записи.
+	// Это требует, чтобы consumer (Hub.Run) не блокировался надолго.
+	select {
+	case h.register <- c:
+		return nil
+	case <-time.After(1 * time.Second):
+		return errors.New("timeout registering client")
 	}
 }
 
@@ -64,7 +122,9 @@ func (h *Hub) Run() {
 			h.mu.Lock()
 			if _, ok := h.clients[client.id]; ok {
 				delete(h.clients, client.id)
-				close(client.send)
+				// ИЗМЕНЕНИЕ: Мы НЕ закрываем client.send здесь.
+				// Канал закроет сам клиент в своем методе Close() или writePump.
+				// Это устраняет гонку, когда кто-то пытается писать клиенту, которого только что удалили.
 			}
 			h.mu.Unlock()
 			if h.log != nil {
@@ -74,11 +134,14 @@ func (h *Hub) Run() {
 		case message := <-h.broadcast:
 			h.mu.RLock()
 			for _, client := range h.clients {
-				select {
-				case client.send <- message:
-				default:
-					close(client.send)
-					delete(h.clients, client.id)
+				// Используем безопасный метод Send
+				// Если буфер полон или клиент закрыт, мы просто отключаем его
+				if err := client.Send(message); err != nil {
+					// Запускаем отключение в отдельной горутине, чтобы не блокировать broadcast loop
+					go func(c *Client) {
+						h.unregister <- c
+						c.Close()
+					}(client)
 				}
 			}
 			h.mu.RUnlock()
@@ -100,11 +163,9 @@ func (h *Hub) pingAllClients() {
 	data, _ := json.Marshal(pingMsg)
 
 	for id, client := range h.clients {
-		select {
-		case client.send <- data:
-		default:
+		if err := client.Send(data); err != nil {
 			if h.log != nil {
-				h.log.Debug("Failed to send ping to passenger", logger.F("passenger_id", id))
+				h.log.Debug("Failed to send ping to passenger (removing)", logger.F("passenger_id", id))
 			}
 		}
 	}
@@ -124,12 +185,8 @@ func (h *Hub) SendToClient(clientID string, message interface{}) error {
 		return fmt.Errorf("failed to marshal message: %w", err)
 	}
 
-	select {
-	case client.send <- data:
-		return nil
-	case <-time.After(30 * time.Second):
-		return fmt.Errorf("timeout sending message to passenger %s", clientID)
-	}
+	// ИЗМЕНЕНИЕ: Используем безопасный Send
+	return client.Send(data)
 }
 
 func (h *Hub) IsClientConnected(clientID string) bool {
@@ -142,7 +199,7 @@ func (h *Hub) IsClientConnected(clientID string) bool {
 func (c *Client) readPump() {
 	defer func() {
 		c.hub.unregister <- c
-		c.conn.Close()
+		c.Close() // Безопасное закрытие ресурсов
 	}()
 
 	c.conn.SetReadLimit(maxMessageSize)
@@ -198,6 +255,8 @@ func (c *Client) writePump() {
 	defer func() {
 		ticker.Stop()
 		c.conn.Close()
+		// Обратите внимание: мы не закрываем c.send здесь, так как
+		// writePump завершается, когда c.send уже закрыт (в методе Close)
 	}()
 
 	for {
@@ -205,6 +264,7 @@ func (c *Client) writePump() {
 		case message, ok := <-c.send:
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if !ok {
+				// Канал закрыт (вызван c.Close()), отправляем CloseMessage и выходим
 				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
 				return
 			}
@@ -215,7 +275,7 @@ func (c *Client) writePump() {
 			}
 			w.Write(message)
 
-			// Add queued messages to the current websocket message
+			// Add queued messages
 			n := len(c.send)
 			for i := 0; i < n; i++ {
 				w.Write([]byte{'\n'})
@@ -235,18 +295,21 @@ func (c *Client) writePump() {
 	}
 }
 
-// Close implements graceful shutdown
 func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	for _, client := range h.clients {
-		client.conn.Close()
-	}
+	h.shutdown = true // Устанавливаем флаг, запрещающий новые регистрации
 
+	// Закрываем каналы только после установки флага
 	close(h.register)
 	close(h.unregister)
 	close(h.broadcast)
+
+	// Закрываем соединения всех клиентов
+	for _, client := range h.clients {
+		client.Close()
+	}
 
 	if h.log != nil {
 		h.log.Info("WebSocket Hub closed")

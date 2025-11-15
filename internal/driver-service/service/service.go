@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -24,6 +25,8 @@ type DriverServiceInterface interface {
 	VerifyDriver(ctx context.Context, driverID string) error
 	IsDriverVerified(ctx context.Context, driverID string) (bool, error)
 	FindNearbyDrivers(ctx context.Context, lat, lng float64, vehicleType models.VehicleType, radiusKM float64) ([]*models.NearbyDriver, error)
+	StartRide(ctx context.Context, rideID, driverID string) error
+	CompleteRide(ctx context.Context, rideID, driverID string, distanceKM float64, durationMin int) (float64, error)
 }
 
 type DriverService struct {
@@ -330,4 +333,77 @@ func (s *DriverService) FindNearbyDrivers(ctx context.Context, lat, lng float64,
 
 	s.log.Info("Found nearby drivers", logger.F("count", len(drivers)))
 	return drivers, nil
+}
+func (s *DriverService) StartRide(ctx context.Context, rideID, driverID string) error {
+	s.log.Info("Starting ride", logger.F("ride_id", rideID), logger.F("driver_id", driverID))
+
+	// 1. Обновляем статус поездки в БД
+	if err := s.repo.UpdateRideStatus(ctx, rideID, models.RideStatusInProgress); err != nil {
+		return fmt.Errorf("failed to update ride status: %w", err)
+	}
+
+	// 2. Обновляем статус водителя на BUSY (если еще не стоит)
+	if err := s.UpdateDriverStatus(ctx, driverID, models.DriverStatusBusy); err != nil {
+		s.log.Error("Failed to update driver status to BUSY", err)
+		// Не прерываем выполнение, так как поездка уже началась
+	}
+
+	// 3. Публикуем событие в RabbitMQ
+	event := map[string]interface{}{
+		"ride_id":    rideID,
+		"driver_id":  driverID,
+		"status":     "IN_PROGRESS",
+		"started_at": time.Now(),
+	}
+	eventBytes, _ := json.Marshal(event)
+
+	routingKey := fmt.Sprintf("ride.status.%s", "IN_PROGRESS")
+	if err := s.mq.Publish("ride_topic", routingKey, eventBytes); err != nil {
+		s.log.Error("Failed to publish ride start event", err)
+	}
+
+	return nil
+}
+
+// NEW: Завершить поездку
+func (s *DriverService) CompleteRide(ctx context.Context, rideID, driverID string, distanceKM float64, durationMin int) (float64, error) {
+	s.log.Info("Completing ride", logger.F("ride_id", rideID))
+
+	// 1. Рассчитываем стоимость (Простая логика для MVP)
+	baseFare := 500.0
+	perKm := 150.0
+	perMin := 20.0
+	finalFare := baseFare + (distanceKM * perKm) + (float64(durationMin) * perMin)
+
+	// Защита от отрицательных значений
+	if finalFare < 0 {
+		finalFare = 0
+	}
+
+	// 2. Обновляем поездку в БД (Status = COMPLETED, FinalFare)
+	if err := s.repo.CompleteRide(ctx, rideID, finalFare); err != nil {
+		return 0, fmt.Errorf("failed to complete ride in DB: %w", err)
+	}
+
+	// 3. Освобождаем водителя (Status = AVAILABLE)
+	if err := s.UpdateDriverStatus(ctx, driverID, models.DriverStatusAvailable); err != nil {
+		s.log.Error("Failed to set driver available after ride", err)
+	}
+
+	// 4. Публикуем событие в RabbitMQ
+	event := map[string]interface{}{
+		"ride_id":      rideID,
+		"driver_id":    driverID,
+		"status":       "COMPLETED",
+		"final_fare":   finalFare,
+		"completed_at": time.Now(),
+	}
+	eventBytes, _ := json.Marshal(event)
+
+	routingKey := fmt.Sprintf("ride.status.%s", "COMPLETED")
+	if err := s.mq.Publish("ride_topic", routingKey, eventBytes); err != nil {
+		s.log.Error("Failed to publish ride completion event", err)
+	}
+
+	return finalFare, nil
 }

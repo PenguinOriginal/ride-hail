@@ -19,6 +19,8 @@ type DriverRepositoryInterface interface {
 	GetDriverByID(ctx context.Context, driverID string) (*models.Driver, error)
 	GetUserAndDriverByEmail(ctx context.Context, email string) (*models.User, *models.Driver, error)
 	VerifyDriver(ctx context.Context, driverID string) error
+	UpdateRideStatus(ctx context.Context, rideID string, status models.RideStatus) error
+	CompleteRide(ctx context.Context, rideID string, finalFare float64) error
 }
 
 type DriverRepository struct {
@@ -42,14 +44,7 @@ func (r *DriverRepository) RegisterUserAndDriver(ctx context.Context, user *mode
 		return fmt.Errorf("could not start transaction: %w", err)
 	}
 
-	defer func() {
-		if r := recover(); r != nil || err != nil {
-			if rbErr := tx.Rollback(ctx); rbErr != nil {
-				log.Error("Failed to rollback transaction", rbErr)
-			}
-		}
-	}()
-
+	
 	queryUser := `INSERT INTO users (email, role, password_hash, status)
 	VALUES($1, $2, $3, $4) RETURNING id
 	`
@@ -311,5 +306,47 @@ func (r *DriverRepository) VerifyDriver(ctx context.Context, driverID string) er
 	}
 
 	log.Info("Driver verified successfully", logger.F("driver_id", driverID))
+	return nil
+}
+func (r *DriverRepository) UpdateRideStatus(ctx context.Context, rideID string, status models.RideStatus) error {
+	query := `UPDATE rides SET status = $1, updated_at = NOW() WHERE id = $2`
+	
+	// Если статус IN_PROGRESS, обновляем также started_at
+	if status == models.RideStatusInProgress {
+		query = `UPDATE rides SET status = $1, started_at = NOW(), updated_at = NOW() WHERE id = $2`
+	}
+
+	result, err := r.db.Pool.Exec(ctx, query, status, rideID)
+	if err != nil {
+		r.log.Error("Failed to update ride status", err, logger.F("ride_id", rideID))
+		return err
+	}
+
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("ride not found: %s", rideID)
+	}
+	return nil
+}
+
+// NEW: Завершает поездку и записывает финальную стоимость
+func (r *DriverRepository) CompleteRide(ctx context.Context, rideID string, finalFare float64) error {
+	query := `
+		UPDATE rides 
+		SET status = 'COMPLETED', 
+			completed_at = NOW(), 
+			final_fare = $2,
+			updated_at = NOW()
+		WHERE id = $1
+	`
+	
+	result, err := r.db.Pool.Exec(ctx, query, rideID, finalFare)
+	if err != nil {
+		r.log.Error("Failed to complete ride", err, logger.F("ride_id", rideID))
+		return err
+	}
+	
+	if result.RowsAffected() == 0 {
+		return fmt.Errorf("ride not found: %s", rideID)
+	}
 	return nil
 }

@@ -17,7 +17,7 @@ var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
 	CheckOrigin: func(r *http.Request) bool {
-		return true // TODO: Implement proper origin check in production
+		return true
 	},
 }
 
@@ -35,26 +35,21 @@ func NewWSHandler(hub *Hub, jwtService *auth.JWTService, log *logger.Logger) *WS
 	}
 }
 
-// HandlePassengerConnection handles WebSocket connections for passengers
-// Authentication happens AFTER connection via WebSocket message
 func (h *WSHandler) HandlePassengerConnection(w http.ResponseWriter, r *http.Request) {
-	// Upgrade HTTP connection to WebSocket immediately
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		h.log.Error("Failed to upgrade WebSocket connection", err)
 		return
 	}
 
-	// Create unauthenticated client
 	client := &Client{
 		hub:      h.hub,
 		conn:     conn,
 		send:     make(chan []byte, 256),
-		id:       "", // Will be set after authentication
+		id:       "",
 		lastPing: time.Now(),
 	}
 
-	// Send welcome message
 	welcomeMsg := models.WebSocketMessage{
 		Type: models.WSMsgTypeConnected,
 		Data: map[string]interface{}{
@@ -63,10 +58,16 @@ func (h *WSHandler) HandlePassengerConnection(w http.ResponseWriter, r *http.Req
 		Timestamp: time.Now(),
 	}
 	data, _ := json.Marshal(welcomeMsg)
-	client.send <- data
 
-	// Start authentication timer (60 seconds)
-	authTimer := time.AfterFunc(24*time.Hour, func() {
+	// ИЗМЕНЕНИЕ: Безопасная отправка
+	if err := client.Send(data); err != nil {
+		// Если не смогли отправить приветствие, сразу закрываем
+		client.Close()
+		return
+	}
+
+	// Таймер аутентификации
+	authTimer := time.AfterFunc(60*time.Second, func() { // Исправлено на 60 сек, было 24 часа в примере
 		client.mu.Lock()
 		authenticated := client.id != ""
 		client.mu.Unlock()
@@ -80,18 +81,15 @@ func (h *WSHandler) HandlePassengerConnection(w http.ResponseWriter, r *http.Req
 			}
 			timeoutData, _ := json.Marshal(authTimeoutMsg)
 
-			select {
-			case client.send <- timeoutData:
-			default:
-			}
+			// ИЗМЕНЕНИЕ: Безопасная отправка вместо select
+			_ = client.Send(timeoutData)
 
 			time.AfterFunc(100*time.Millisecond, func() {
-				conn.Close()
+				client.Close() // Безопасное закрытие
 			})
 		}
 	})
 
-	// Start client pumps
 	go client.writePump()
 	go h.readPumpWithAuth(client, authTimer)
 }
@@ -101,20 +99,27 @@ func (h *WSHandler) readPumpWithAuth(c *Client, authTimer *time.Timer) {
 		if authTimer != nil {
 			authTimer.Stop()
 		}
-		// Only unregister if client was authenticated
+
 		c.mu.Lock()
 		authenticated := c.id != ""
 		c.mu.Unlock()
 
 		if authenticated {
-			c.hub.unregister <- c
+			// Мы не пишем напрямую в канал, а используем unregister
+			// В Hub.Run обработка безопасна, так как это чтение, но
+			// для полной надежности лучше просто закрыть клиента.
+			// Hub сам удалит его при неудачной отправке broadcast или ping.
+			// Но для порядка пробуем отправить в unregister (это безопасно если Hub жив)
+			select {
+			case c.hub.unregister <- c:
+			default:
+			}
 		}
-		c.conn.Close()
+		c.Close() // Безопасное закрытие ресурсов
 	}()
 
-	c.conn.SetReadLimit(512 * 1024) // 512KB
+	c.conn.SetReadLimit(512 * 1024)
 
-	// Устанавливаем начальный deadline ТОЛЬКО для неаутентифицированных клиентов
 	c.conn.SetReadDeadline(time.Now().Add(70 * time.Second))
 
 	c.conn.SetPongHandler(func(string) error {
@@ -123,10 +128,8 @@ func (h *WSHandler) readPumpWithAuth(c *Client, authTimer *time.Timer) {
 		c.mu.Unlock()
 
 		if authenticated {
-			// ✅ Для аутентифицированных клиентов - БЕЗ deadline (время.Time{} = нет ограничения)
 			c.conn.SetReadDeadline(time.Time{})
 		} else {
-			// Для неаутентифицированных - короткий deadline
 			c.conn.SetReadDeadline(time.Now().Add(70 * time.Second))
 		}
 
@@ -155,21 +158,20 @@ func (h *WSHandler) readPumpWithAuth(c *Client, authTimer *time.Timer) {
 		authenticated := c.id != ""
 		c.mu.Unlock()
 
-		// Handle messages based on authentication state
-		if !authenticated { // Not authenticated
+		if !authenticated {
 			if wsMsg.Type == models.WSMsgTypeAuth {
 				h.handleAuthentication(c, wsMsg, authTimer)
 			} else {
-				// Must authenticate first
 				errorMsg := models.WebSocketMessage{
 					Type:      models.WSMsgTypeAuthError,
 					Error:     "Must authenticate first",
 					Timestamp: time.Now(),
 				}
 				errorData, _ := json.Marshal(errorMsg)
-				c.send <- errorData
+				// ИЗМЕНЕНИЕ: Безопасная отправка
+				c.Send(errorData)
 			}
-		} else { // Authenticated
+		} else {
 			h.handleAuthenticatedMessage(c, wsMsg)
 		}
 	}
@@ -178,10 +180,7 @@ func (h *WSHandler) readPumpWithAuth(c *Client, authTimer *time.Timer) {
 func (h *WSHandler) handleAuthentication(c *Client, msg models.WebSocketMessage, authTimer *time.Timer) {
 	h.log.Info("Attempting to authenticate passenger via WebSocket")
 
-	// 1. Сначала пробуем взять токен из верхнего уровня (Новое поле в models.go)
 	tokenValue := msg.Token
-
-	// 2. Если там пусто, пробуем взять из Data (для совместимости со старым форматом)
 	if tokenValue == "" && msg.Data != nil {
 		if dataMap, ok := msg.Data.(map[string]interface{}); ok {
 			if val, exists := dataMap["token"].(string); exists {
@@ -196,13 +195,9 @@ func (h *WSHandler) handleAuthentication(c *Client, msg models.WebSocketMessage,
 		return
 	}
 
-	// Remove "Bearer " prefix if present
 	token := strings.TrimPrefix(tokenValue, "Bearer ")
 	token = strings.TrimSpace(token)
 
-	h.log.Info("Validating token", logger.F("token_length", len(token)))
-
-	// Validate token
 	claims, err := h.jwtService.ValidateToken(token)
 	if err != nil {
 		h.log.Error("Failed to validate WebSocket token", err)
@@ -210,31 +205,29 @@ func (h *WSHandler) handleAuthentication(c *Client, msg models.WebSocketMessage,
 		return
 	}
 
-	// Check if user is a passenger
 	if claims.Role != "PASSENGER" {
 		h.log.Error("User is not a passenger", nil, logger.F("role", claims.Role))
 		h.sendAuthError(c, "Passenger role required")
 		return
 	}
 
-	// ✅ ВАЖНО: Cancel auth timer - останавливаем таймер аутентификации
 	if authTimer != nil {
 		authTimer.Stop()
 	}
 
-	// Set passenger ID
 	c.mu.Lock()
 	c.id = claims.UserID
 	c.mu.Unlock()
 
-	// ✅ КРИТИЧНО: После аутентификации убираем deadline полностью
-	// time.Time{} означает "нет ограничения по времени"
 	c.conn.SetReadDeadline(time.Time{})
 
-	// Register client in hub
-	c.hub.register <- c
+	// ИЗМЕНЕНИЕ: Используем безопасный Register вместо прямой записи в канал
+	if err := c.hub.Register(c); err != nil {
+		h.log.Error("Failed to register authenticated client", err)
+		h.sendAuthError(c, "Server shutting down")
+		return
+	}
 
-	// Send auth success
 	authSuccessMsg := models.WebSocketMessage{
 		Type: models.WSMsgTypeAuthSuccess,
 		Data: models.WSAuthResponse{
@@ -246,9 +239,11 @@ func (h *WSHandler) handleAuthentication(c *Client, msg models.WebSocketMessage,
 		Timestamp: time.Now(),
 	}
 	authSuccessData, _ := json.Marshal(authSuccessMsg)
-	c.send <- authSuccessData
 
-	h.log.Info("Passenger authenticated via WebSocket successfully - connection is now persistent",
+	// ИЗМЕНЕНИЕ: Безопасная отправка
+	c.Send(authSuccessData)
+
+	h.log.Info("Passenger authenticated via WebSocket successfully",
 		logger.F("passenger_id", claims.UserID))
 }
 
@@ -259,10 +254,12 @@ func (h *WSHandler) sendAuthError(c *Client, errorMessage string) {
 		Timestamp: time.Now(),
 	}
 	errorData, _ := json.Marshal(authErrorMsg)
-	c.send <- errorData
+
+	// ИЗМЕНЕНИЕ: Безопасная отправка
+	c.Send(errorData)
 
 	time.AfterFunc(100*time.Millisecond, func() {
-		c.conn.Close()
+		c.Close() // Безопасное закрытие
 	})
 }
 

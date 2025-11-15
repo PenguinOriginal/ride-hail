@@ -2,6 +2,7 @@ package rabbitmq
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"ride-hail/internal/config"
@@ -18,6 +19,7 @@ type RabbitMQService struct {
 	channel     *amqp091.Channel
 	db          *pgxpool.Pool
 	isConnected bool
+	mu          sync.RWMutex // Добавлен мьютекс для защиты conn и channel
 }
 
 func NewRabbitMQService(cfg *config.Config, log *logger.Logger, db *pgxpool.Pool) *RabbitMQService {
@@ -29,6 +31,10 @@ func NewRabbitMQService(cfg *config.Config, log *logger.Logger, db *pgxpool.Pool
 }
 
 func (r *RabbitMQService) Connect() error {
+	// Используем Lock для записи (изменение состояния соединения)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	r.log.Info("Attempting to connect to RabbitMQ...")
 
 	for i := 0; i < 5; i++ {
@@ -38,12 +44,13 @@ func (r *RabbitMQService) Connect() error {
 			r.isConnected = true
 			r.log.Info("Successfully connected to RabbitMQ", logger.F("host", r.cfg.RBHost))
 
+			// Запускаем монитор в отдельной горутине (он сам будет брать блокировки когда нужно)
 			go r.reconnectMonitor()
 
-			if err := r.initChannel(); err != nil {
+			if err := r.initChannelUnsafe(); err != nil { // Используем внутренний метод без лока
 				return err
 			}
-			// ✅ Запуск авто-реконнекта
+			// Запуск авто-реконнекта
 			r.autoReconnect()
 			return nil
 		}
@@ -53,7 +60,8 @@ func (r *RabbitMQService) Connect() error {
 	return amqp091.ErrClosed
 }
 
-func (r *RabbitMQService) initChannel() error {
+// initChannelUnsafe инициализирует канал, предполагая, что блокировка уже взята вызывающим кодом
+func (r *RabbitMQService) initChannelUnsafe() error {
 	if !r.isConnected {
 		return amqp091.ErrClosed
 	}
@@ -65,7 +73,6 @@ func (r *RabbitMQService) initChannel() error {
 	r.channel = channel
 	r.log.Info("RabbitMQ channel initialized successfully")
 
-	// Declare exchanges
 	exchanges := []struct {
 		name string
 		typ  string
@@ -96,18 +103,30 @@ func (r *RabbitMQService) initChannel() error {
 }
 
 func (r *RabbitMQService) reconnectMonitor() {
-	closeErrors := make(chan *amqp091.Error)
-	if r.conn != nil {
-		closeErrors = r.conn.NotifyClose(closeErrors)
+	// Получаем канал уведомлений. Нам нужен Read Lock чтобы безопасно прочитать r.conn
+	r.mu.RLock()
+	if r.conn == nil {
+		r.mu.RUnlock()
+		return
 	}
+	closeErrors := r.conn.NotifyClose(make(chan *amqp091.Error))
+	r.mu.RUnlock()
+
 	err := <-closeErrors
+
+	// Соединение упало, теперь нужен Write Lock чтобы обновить статус
+	r.mu.Lock()
 	r.isConnected = false
+	r.mu.Unlock()
+
 	if err != nil {
 		r.log.Error("RabbitMQ connection dropped, attempting to reconnect...", err)
 	} else {
 		r.log.Info("RabbitMQ connection closed gracefully")
 		return
 	}
+
+	// Пытаемся переподключиться (Connect сам возьмет Lock)
 	for {
 		time.Sleep(5 * time.Second)
 		if r.Connect() == nil {
@@ -123,7 +142,11 @@ func (r *RabbitMQService) autoReconnect() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
-			if r.conn == nil || r.conn.IsClosed() {
+			r.mu.RLock()
+			closed := r.conn == nil || r.conn.IsClosed()
+			r.mu.RUnlock()
+
+			if closed {
 				r.log.Error("RabbitMQ connection lost, attempting reconnect", nil)
 				if err := r.Connect(); err != nil {
 					r.log.Error("RabbitMQ reconnect failed", err)
@@ -136,6 +159,10 @@ func (r *RabbitMQService) autoReconnect() {
 }
 
 func (r *RabbitMQService) Publish(exchange, routingKey string, body []byte) error {
+	// Используем RLock для чтения (публикации)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if !r.isConnected || r.channel == nil {
 		r.log.Error("Cannot publish, RabbitMQ is not connected", amqp091.ErrClosed)
 		return amqp091.ErrClosed
@@ -162,18 +189,15 @@ func (r *RabbitMQService) Publish(exchange, routingKey string, body []byte) erro
 			logger.F("routing_key", routingKey))
 		return err
 	}
-	r.log.Info("Message published successfully",
-		logger.F("exchange", exchange),
-		logger.F("routing_key", routingKey))
-
+	// Убрал лог Info для каждого сообщения, чтобы не засорять логи под нагрузкой,
+	// но можно вернуть, если нужно.
 	return nil
 }
 
-func (r *RabbitMQService) GetChannel() *amqp091.Channel {
-	return r.channel
-}
-
 func (r *RabbitMQService) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	if r.conn != nil {
 		if r.channel != nil {
 			err := r.channel.Close()
@@ -190,7 +214,13 @@ func (r *RabbitMQService) Close() {
 	}
 }
 
+// Остальные методы (DeclareQueue, BindQueue, ConsumeMessages)
+// тоже должны использовать r.mu.RLock() / r.mu.RUnlock()
+
 func (r *RabbitMQService) DeclareQueue(name string, durable, autoDelete, exclusive, noWait bool, args amqp091.Table) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if !r.isConnected || r.channel == nil {
 		return amqp091.ErrClosed
 	}
@@ -200,12 +230,13 @@ func (r *RabbitMQService) DeclareQueue(name string, durable, autoDelete, exclusi
 		r.log.Error("Failed to declare queue", err, logger.F("queue", name))
 		return err
 	}
-
-	r.log.Info("Queue declared successfully", logger.F("queue", name))
 	return nil
 }
 
 func (r *RabbitMQService) BindQueue(queueName, routingKey, exchange string, noWait bool, args amqp091.Table) error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if !r.isConnected || r.channel == nil {
 		return amqp091.ErrClosed
 	}
@@ -218,15 +249,13 @@ func (r *RabbitMQService) BindQueue(queueName, routingKey, exchange string, noWa
 			logger.F("routing_key", routingKey))
 		return err
 	}
-
-	r.log.Info("Queue bound successfully",
-		logger.F("queue", queueName),
-		logger.F("exchange", exchange),
-		logger.F("routing_key", routingKey))
 	return nil
 }
 
 func (r *RabbitMQService) ConsumeMessages(queueName, consumer string, autoAck, exclusive, noLocal, noWait bool, args amqp091.Table) (<-chan amqp091.Delivery, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	if !r.isConnected || r.channel == nil {
 		return nil, amqp091.ErrClosed
 	}
@@ -244,3 +273,4 @@ func (r *RabbitMQService) ConsumeMessages(queueName, consumer string, autoAck, e
 func (r *RabbitMQService) SetDB(db *pgxpool.Pool) {
 	r.db = db
 }
+

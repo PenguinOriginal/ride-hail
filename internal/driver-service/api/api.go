@@ -198,13 +198,7 @@ func (h *DriverApi) StartRideHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update driver status to BUSY
-	if err := h.service.UpdateDriverStatus(r.Context(), driverId, models.DriverStatusBusy); err != nil {
-		h.errorResponse(w, r, err, http.StatusInternalServerError)
-		return
-	}
-
-	// Update location if provided
+	// 1. Обновляем локацию, если прислали
 	if req.DriverLocation.Latitude != 0 && req.DriverLocation.Longitude != 0 {
 		if err := h.service.UpdateDriverLocation(r.Context(), driverId,
 			req.DriverLocation.Latitude, req.DriverLocation.Longitude, req.DriverLocation.Accuracy); err != nil {
@@ -212,9 +206,15 @@ func (h *DriverApi) StartRideHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 2. ВЫЗЫВАЕМ СЕРВИС ДЛЯ НАЧАЛА ПОЕЗДКИ
+	if err := h.service.StartRide(r.Context(), req.RideID, driverId); err != nil {
+		h.errorResponse(w, r, err, http.StatusInternalServerError)
+		return
+	}
+
 	h.respond(w, r, map[string]interface{}{
 		"ride_id":    req.RideID,
-		"status":     "BUSY",
+		"status":     "IN_PROGRESS", // Теперь возвращаем правильный статус
 		"started_at": time.Now(),
 		"message":    "Ride started successfully",
 	}, http.StatusOK)
@@ -241,13 +241,7 @@ func (h *DriverApi) CompleteRideHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Update driver status back to AVAILABLE
-	if err := h.service.UpdateDriverStatus(r.Context(), driverId, models.DriverStatusAvailable); err != nil {
-		h.errorResponse(w, r, err, http.StatusInternalServerError)
-		return
-	}
-
-	// Update final location
+	// 1. Обновляем финальную локацию
 	if req.FinalLocation.Latitude != 0 && req.FinalLocation.Longitude != 0 {
 		if err := h.service.UpdateDriverLocation(r.Context(), driverId,
 			req.FinalLocation.Latitude, req.FinalLocation.Longitude, req.FinalLocation.Accuracy); err != nil {
@@ -255,14 +249,18 @@ func (h *DriverApi) CompleteRideHandler(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	// TODO: Calculate driver earnings based on ride fare
-	driverEarnings := 1216.0 // Placeholder calculation
+	// 2. ВЫЗЫВАЕМ СЕРВИС ДЛЯ ЗАВЕРШЕНИЯ ПОЕЗДКИ (Расчет цены + БД + RabbitMQ)
+	finalFare, err := h.service.CompleteRide(r.Context(), req.RideID, driverId, req.ActualDistanceKM, req.ActualDurationMin)
+	if err != nil {
+		h.errorResponse(w, r, err, http.StatusInternalServerError)
+		return
+	}
 
 	h.respond(w, r, map[string]interface{}{
 		"ride_id":         req.RideID,
 		"status":          "AVAILABLE",
 		"completed_at":    time.Now(),
-		"driver_earnings": driverEarnings,
+		"driver_earnings": finalFare, // Теперь это реальная расчетная цена
 		"message":         "Ride completed successfully",
 	}, http.StatusOK)
 }

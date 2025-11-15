@@ -14,20 +14,25 @@ type Shutdownable interface {
 	Close()
 }
 
+type serviceEntry struct {
+	name string
+	svc  Shutdownable
+}
+
 type Coodinator struct {
-	log     *logger.Logger
-	service map[string]Shutdownable
+	log      *logger.Logger
+	services []serviceEntry // Используем slice для сохранения порядка
 }
 
 func NewCoordinator(log *logger.Logger) *Coodinator {
 	return &Coodinator{
-		log:     log,
-		service: map[string]Shutdownable{},
+		log:      log,
+		services: make([]serviceEntry, 0),
 	}
 }
 
 func (c *Coodinator) AddService(name string, s Shutdownable) {
-	c.service[name] = s
+	c.services = append(c.services, serviceEntry{name: name, svc: s})
 }
 
 func (c *Coodinator) WithAndShutdown() {
@@ -44,10 +49,16 @@ func (c *Coodinator) WithAndShutdown() {
 
 	c.log.Info("Starting graceful shutdown of all services...")
 
-	for name, service := range c.service {
-		c.log.Info("Attempting to close service", logger.F("service_name", name))
-		service.Close()
-		c.log.Info("Service closed successfully", logger.F("service_name", name))
+	// Выключаем сервисы в ОБРАТНОМ порядке добавления (LIFO)
+	// Если мы запустили DB -> Rabbit -> HTTP, то выключаем HTTP -> Rabbit -> DB
+	for i := len(c.services) - 1; i >= 0; i-- {
+		entry := c.services[i]
+		c.log.Info("Attempting to close service", logger.F("service_name", entry.name))
+
+		
+		
+
+		c.log.Info("Service closed successfully", logger.F("service_name", entry.name))
 	}
 
 	select {
