@@ -44,7 +44,6 @@ func (r *DriverRepository) RegisterUserAndDriver(ctx context.Context, user *mode
 		return fmt.Errorf("could not start transaction: %w", err)
 	}
 
-	
 	queryUser := `INSERT INTO users (email, role, password_hash, status)
 	VALUES($1, $2, $3, $4) RETURNING id
 	`
@@ -308,9 +307,10 @@ func (r *DriverRepository) VerifyDriver(ctx context.Context, driverID string) er
 	log.Info("Driver verified successfully", logger.F("driver_id", driverID))
 	return nil
 }
+
 func (r *DriverRepository) UpdateRideStatus(ctx context.Context, rideID string, status models.RideStatus) error {
 	query := `UPDATE rides SET status = $1, updated_at = NOW() WHERE id = $2`
-	
+
 	// Если статус IN_PROGRESS, обновляем также started_at
 	if status == models.RideStatusInProgress {
 		query = `UPDATE rides SET status = $1, started_at = NOW(), updated_at = NOW() WHERE id = $2`
@@ -338,13 +338,13 @@ func (r *DriverRepository) CompleteRide(ctx context.Context, rideID string, fina
 			updated_at = NOW()
 		WHERE id = $1
 	`
-	
+
 	result, err := r.db.Pool.Exec(ctx, query, rideID, finalFare)
 	if err != nil {
 		r.log.Error("Failed to complete ride", err, logger.F("ride_id", rideID))
 		return err
 	}
-	
+
 	if result.RowsAffected() == 0 {
 		return fmt.Errorf("ride not found: %s", rideID)
 	}

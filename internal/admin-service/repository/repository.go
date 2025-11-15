@@ -83,8 +83,6 @@ func (r *AdminRepository) RegisterUserAndDriver(ctx context.Context, user *model
 		return fmt.Errorf("could not start transaction: %w", err)
 	}
 
-	
-
 	// Insert user
 	queryUser := `INSERT INTO users (email, role, password_hash, status)
 		VALUES($1, $2, $3, $4) RETURNING id`

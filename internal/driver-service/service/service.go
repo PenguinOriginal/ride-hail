@@ -334,6 +334,7 @@ func (s *DriverService) FindNearbyDrivers(ctx context.Context, lat, lng float64,
 	s.log.Info("Found nearby drivers", logger.F("count", len(drivers)))
 	return drivers, nil
 }
+
 func (s *DriverService) StartRide(ctx context.Context, rideID, driverID string) error {
 	s.log.Info("Starting ride", logger.F("ride_id", rideID), logger.F("driver_id", driverID))
 

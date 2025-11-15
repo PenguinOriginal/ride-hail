@@ -56,6 +56,7 @@ func NewHub(log *logger.Logger) *Hub {
 		log:        log,
 	}
 }
+
 func (c *DriverConnection) SendMessage(message []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -71,6 +72,7 @@ func (c *DriverConnection) SendMessage(message []byte) error {
 		return fmt.Errorf("buffer full")
 	}
 }
+
 func (c *DriverConnection) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -82,6 +84,7 @@ func (c *DriverConnection) Close() {
 	close(c.Send)
 	c.Conn.Close()
 }
+
 func (h *Hub) Run() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -97,7 +100,6 @@ func (h *Hub) Run() {
 			h.mu.Lock()
 			if _, ok := h.drivers[conn.DriverID]; ok {
 				delete(h.drivers, conn.DriverID)
-
 			}
 			h.mu.Unlock()
 			h.log.Info("Driver disconnected from WebSocket", logger.F("driver_id", conn.DriverID))

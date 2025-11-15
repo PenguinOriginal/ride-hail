@@ -273,4 +273,3 @@ func (r *RabbitMQService) ConsumeMessages(queueName, consumer string, autoAck, e
 func (r *RabbitMQService) SetDB(db *pgxpool.Pool) {
 	r.db = db
 }
-

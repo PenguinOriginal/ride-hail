@@ -55,9 +55,6 @@ func (c *Coodinator) WithAndShutdown() {
 		entry := c.services[i]
 		c.log.Info("Attempting to close service", logger.F("service_name", entry.name))
 
-		
-		
-
 		c.log.Info("Service closed successfully", logger.F("service_name", entry.name))
 	}
 

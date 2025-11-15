@@ -92,15 +92,15 @@ func main() {
 	// WebSocket Hub
 	hub := websocket.NewHub()
 	// ✅ Установка логгера для Hub, если это необходимо
-	// hub.log = log 
+	// hub.log = log
 	go hub.Run()
-	coordinator.AddService("WebSocket Hub", hub) 
+	coordinator.AddService("WebSocket Hub", hub)
 
 	// 1. Инициализация Publisher (ИСПРАВЛЕНО: Добавлен messaging.NewRidePublisherWithRepo)
-	publisher := messaging.NewRidePublisherWithRepo(rabbit, repo, log) 
+	publisher := messaging.NewRidePublisherWithRepo(rabbit, repo, log)
 
 	// 2. Service (ИСПРАВЛЕНО: Передаем publisher вместо raw rabbit)
-	svc := service.NewRideService(repo, publisher, hub, log) 
+	svc := service.NewRideService(repo, publisher, hub, log)
 	ctx := context.Background()
 
 	// --- ЗАПУСК CONSUMERS В ГОРУТИНАХ (ИСПРАВЛЕНО) ---
@@ -119,7 +119,7 @@ func main() {
 			log.Error("LocationConsumer failed", err)
 		}
 	}()
-	
+
 	// API handlers
 	handlers := api.NewRideAPI(svc)
 
