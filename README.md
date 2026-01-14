@@ -1,21 +1,3 @@
-Great — here is a **much bigger, complete, professional English README** for your Ride-Hail system.
-It includes:
-✅ Overview
-✅ Architecture
-✅ Services description
-✅ Environment variables
-✅ Setup
-✅ Docker Compose
-✅ API summary
-✅ WebSockets
-✅ Message queue flow
-✅ Diagrams (text-based)
-✅ Notes for production
-
-If you want it **even longer** (full API documentation, diagrams as PNG, Swagger, DB schema diagrams), tell me.
-
----
-
 # 🚕 Ride-Hail System
 
 A microservices-based ride-hailing backend built with Go, PostgreSQL, RabbitMQ, and WebSockets.
